@@ -183,6 +183,11 @@ pub fn guarded<T, E: From<String>>(work: impl FnOnce() -> Result<T, E>) -> Resul
     })
 }
 
+#[cfg(target_os = "macos")]
+const DATA_IN_HOME: &str = "Library/Application Support/dev.jadeslip.app";
+#[cfg(all(unix, not(target_os = "macos")))]
+const DATA_IN_HOME: &str = ".local/share/jadeslip";
+
 pub(crate) fn data_dir() -> Result<PathBuf, Error> {
     if let Some(dir) = std::env::var_os("JADESLIP_DATA_DIR") {
         return Ok(PathBuf::from(dir));
@@ -194,7 +199,7 @@ pub(crate) fn data_dir() -> Result<PathBuf, Error> {
     ));
     #[cfg(all(not(feature = "e2e"), not(windows)))]
     return std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join(".local/share/jadeslip"))
+        .map(|home| PathBuf::from(home).join(DATA_IN_HOME))
         .ok_or_else(|| {
             Error::Book("The HOME folder is not set, so backups have nowhere to go.".to_owned())
         });
