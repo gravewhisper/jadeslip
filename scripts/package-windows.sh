@@ -14,7 +14,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
 FROM rust:latest
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mingw-w64 nsis clang lld llvm && rm -rf /var/lib/apt/lists/*
 RUN rustup target add x86_64-pc-windows-gnu x86_64-pc-windows-msvc && rustup component add clippy
-RUN cargo install --locked cargo-xwin tauri-cli@^2 && rm -rf /usr/local/cargo/registry
+RUN cargo install --locked cargo-xwin tauri-cli@2.12.5 && rm -rf /usr/local/cargo/registry
 EOF
 fi
 

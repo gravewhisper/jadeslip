@@ -16,7 +16,7 @@
       "binaries/jadeslip-worker"
     ],
     "macOS": {
-      "minimumSystemVersion": "10.13",
+      "minimumSystemVersion": "12.0",
       "signingIdentity": "-",
       "hardenedRuntime": true
     },

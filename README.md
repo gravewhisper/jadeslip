@@ -8,10 +8,10 @@
 
 Open a 6,000-chapter web novel in about a quarter of a second, spot a typo, press <kbd>E</kbd>, fix it, press <kbd>Esc</kbd>. Done. The fix is saved back into the EPUB.
 
-**[Download for Windows](https://github.com/gravewhisper/jadeslip/releases/latest) · [Download for Linux](https://github.com/gravewhisper/jadeslip/releases/latest)** · free and open source
+**[Download for Windows](https://github.com/gravewhisper/jadeslip/releases/latest) · [Download for macOS](https://github.com/gravewhisper/jadeslip/releases/latest) · [Download for Linux](https://github.com/gravewhisper/jadeslip/releases/latest)** · free and open source
 
 [![Latest release](https://img.shields.io/github/v/release/gravewhisper/jadeslip?style=flat-square&color=59B98A&label=release)](https://github.com/gravewhisper/jadeslip/releases/latest)
-[![Platforms: Linux and Windows](https://img.shields.io/badge/runs_on-Linux_·_Windows-59B98A?style=flat-square)](#download)
+[![Platforms: Linux, macOS and Windows](https://img.shields.io/badge/runs_on-Linux_·_macOS_·_Windows-59B98A?style=flat-square)](#download)
 [![License: MIT](https://img.shields.io/badge/license-MIT-59B98A?style=flat-square)](LICENSE)
 
 <img src="docs/screenshots/demo.gif" alt="Fixing a typo: press E on the misspelled word recieved, type received, press Esc, and the book is saved" width="860">
@@ -27,12 +27,19 @@ Get the file for your system from the [latest release](https://github.com/gravew
 | System | File | Size |
 |---|---|---:|
 | Windows 10 or 11, 64-bit | `Jadeslip_<version>_x64-setup.exe` | 5 MB |
+| macOS 12 or later, Apple silicon or Intel | `Jadeslip_<version>_universal.dmg` | 15 MB |
 | Linux, most distributions | `Jadeslip_<version>_amd64.AppImage` | 86 MB |
 | Ubuntu, Debian, Linux Mint | `Jadeslip_<version>_amd64.deb` | 8 MB |
 
-There is no macOS build yet.
-
 **Windows.** Run the installer. Windows may say "Windows protected your PC", because the installer is not signed with a paid certificate yet. Click **More info**, then **Run anyway**. Jadeslip then appears in the Start menu. To update, run a newer installer over it. To uninstall, use **Settings › Apps**.
+
+**macOS.** Open the `.dmg` and drag Jadeslip into Applications. The app is not signed with a paid Apple certificate, so the first launch takes a few extra clicks:
+
+1. Open Jadeslip from Applications. macOS says "Jadeslip" Not Opened. Click **Done**.
+2. Open **System Settings › Privacy & Security** and scroll down to **Security**. Next to "Jadeslip" was blocked to protect your Mac, click **Open Anyway**.
+3. Click **Open Anyway** again and enter your Mac password.
+
+After that, Jadeslip opens normally. To update, drag a newer version into Applications.
 
 **Linux AppImage.** Make the file executable and run it:
 
@@ -49,7 +56,7 @@ Or right-click it in your file manager, allow it to run as a program, and double
 sudo apt install ./Jadeslip_*_amd64.deb
 ```
 
-**Check the download (optional).** Each release has a `SHA256SUMS` file. Put it in the same folder and run `sha256sum -c --ignore-missing SHA256SUMS` on Linux, or `Get-FileHash Jadeslip_*_x64-setup.exe` in PowerShell on Windows and compare the result with the line in `SHA256SUMS`.
+**Check the download (optional).** Each release has a `SHA256SUMS` file. Put it in the same folder and run `sha256sum -c --ignore-missing SHA256SUMS` on Linux, `shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS, or `Get-FileHash Jadeslip_*_x64-setup.exe` in PowerShell on Windows and compare the result with the line in `SHA256SUMS`.
 
 ## Your first book
 
