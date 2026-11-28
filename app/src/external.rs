@@ -1,6 +1,11 @@
+#[cfg(all(not(feature = "e2e"), target_os = "macos"))]
+const OPENER: &str = "/usr/bin/open";
+#[cfg(all(not(feature = "e2e"), not(target_os = "macos")))]
+const OPENER: &str = "xdg-open";
+
 #[cfg(not(feature = "e2e"))]
 pub fn open(url: &str) {
-    if let Ok(mut child) = std::process::Command::new("xdg-open").arg(url).spawn() {
+    if let Ok(mut child) = std::process::Command::new(OPENER).arg(url).spawn() {
         std::thread::spawn(move || child.wait());
     }
 }
@@ -12,7 +17,7 @@ pub fn open(url: &str) {
 
 #[cfg(not(feature = "e2e"))]
 pub fn reveal(folder: &std::path::Path) {
-    if let Ok(mut child) = std::process::Command::new("xdg-open").arg(folder).spawn() {
+    if let Ok(mut child) = std::process::Command::new(OPENER).arg(folder).spawn() {
         std::thread::spawn(move || child.wait());
     }
 }
