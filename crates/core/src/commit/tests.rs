@@ -1233,6 +1233,7 @@ fn timed_sigkills_at_random_moments_always_leave_old_or_new() {
     assert!(stats.0 > 0, "no kill landed before the rename");
 }
 
+#[cfg(target_os = "linux")]
 fn build_shim(out_dir: &Path) -> Option<PathBuf> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/shim/sync_trace.rs");
     let shim = out_dir.join("libsync_trace.so");
@@ -1250,6 +1251,7 @@ fn build_shim(out_dir: &Path) -> Option<PathBuf> {
     Some(shim)
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn libc_sees_fsync_and_rename_in_the_required_order() {
     let scratch = Scratch::new("shim");

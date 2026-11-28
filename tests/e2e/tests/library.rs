@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 use serde_json::{Value, json};
 use jadeslip_e2e::{
     App, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP, MASK_SHIFT, generated_book, largest_real_book, repo_root, scratch_dir,

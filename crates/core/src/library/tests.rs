@@ -402,6 +402,7 @@ fn a_record_that_will_not_parse_is_kept_aside_before_it_is_dropped() {
     assert_eq!(kept, 1);
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_file_name_that_is_not_utf8_opens_in_place_and_comes_back_exactly() {
     use std::os::unix::ffi::OsStringExt;
