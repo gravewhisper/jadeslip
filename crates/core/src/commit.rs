@@ -259,7 +259,8 @@ fn name_bytes(name: &OsStr) -> &[u8] {
 fn temp_prefix(book: &Path) -> Vec<u8> {
     let name = name_bytes(book.file_name().unwrap_or_default());
     let mut cut = name.len().min(MAX_NAME_IN_TEMP);
-    while cut > 0 && cut < name.len() && name[cut] & 0xC0 == 0x80 {
+    let floor = cut.saturating_sub(3);
+    while cut > floor && cut < name.len() && name[cut] & 0xC0 == 0x80 {
         cut -= 1;
     }
     let mut prefix = vec![b'.'];
