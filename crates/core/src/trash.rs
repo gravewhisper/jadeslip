@@ -5,19 +5,27 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct Trash {
-    root: PathBuf,
+    kind: Kind,
+}
+
+enum Kind {
+    Folder(PathBuf),
+    #[cfg(target_os = "macos")]
+    System,
 }
 
 pub struct Trashed {
     from: PathBuf,
     file: PathBuf,
-    info: PathBuf,
+    info: Option<PathBuf>,
 }
 
 impl Trashed {
     pub fn restore(self) -> io::Result<()> {
         rename_new(&self.file, &self.from)?;
-        let _ = fs::remove_file(&self.info);
+        if let Some(info) = &self.info {
+            let _ = fs::remove_file(info);
+        }
         Ok(())
     }
 
@@ -55,11 +63,24 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+#[cfg(target_os = "macos")]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let from_c = CString::new(from.as_os_str().as_bytes())?;
+    let to_c = CString::new(to.as_os_str().as_bytes())?;
+    if unsafe { libc::renamex_np(from_c.as_ptr(), to_c.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    Err(io::Error::last_os_error())
+}
+
+#[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     rename_if_free(from, to)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn rename_if_free(from: &Path, to: &Path) -> io::Result<()> {
     if fs::symlink_metadata(to).is_ok() {
         return Err(io::ErrorKind::AlreadyExists.into());
@@ -111,9 +132,17 @@ fn civil_date(seconds: u64) -> String {
 
 impl Trash {
     pub fn at(root: PathBuf) -> Trash {
-        Trash { root }
+        Trash {
+            kind: Kind::Folder(root),
+        }
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn home() -> Option<Trash> {
+        Some(Trash { kind: Kind::System })
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn home() -> Option<Trash> {
         let data = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -125,53 +154,87 @@ impl Trash {
     pub fn put(&self, path: &Path) -> io::Result<Trashed> {
         let from = std::path::absolute(path)?;
         fs::symlink_metadata(&from)?;
-        let files = self.root.join("files");
-        let infos = self.root.join("info");
-        fs::create_dir_all(&files)?;
-        fs::create_dir_all(&infos)?;
-        let base = from
-            .file_name()
-            .map_or_else(|| OsString::from("item"), ToOwned::to_owned);
-        let date = civil_date(
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |since| since.as_secs()),
-        );
-        for attempt in 1..10_000 {
-            let mut name = base.clone();
-            if attempt > 1 {
-                name.push(format!(".{attempt}"));
-            }
-            let mut info_name = name.clone();
-            info_name.push(".trashinfo");
-            let info = infos.join(&info_name);
-            let file = files.join(&name);
-            let mut out = match File::options().write(true).create_new(true).open(&info) {
-                Ok(out) => out,
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            };
-            if fs::symlink_metadata(&file).is_ok() {
-                drop(out);
-                let _ = fs::remove_file(&info);
-                continue;
-            }
-            let written = write!(
-                out,
-                "[Trash Info]\nPath={}\nDeletionDate={date}\n",
-                encoded(&from)
-            )
-            .and_then(|()| out.sync_all());
-            drop(out);
-            let moved = written.and_then(|()| fs::rename(&from, &file));
-            if let Err(error) = moved {
-                let _ = fs::remove_file(&info);
-                return Err(error);
-            }
-            return Ok(Trashed { from, file, info });
+        match &self.kind {
+            Kind::Folder(root) => put_in_folder(root, from),
+            #[cfg(target_os = "macos")]
+            Kind::System => put_in_system_trash(from),
         }
-        Err(io::Error::other("the trash has too many items with this name"))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn put_in_system_trash(from: PathBuf) -> io::Result<Trashed> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let text = from
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path is not UTF-8"))?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(text));
+    let mut moved = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut moved))
+        .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?;
+    let file = moved
+        .and_then(|url| url.path())
+        .map(|path| PathBuf::from(path.to_string()))
+        .ok_or_else(|| io::Error::other("the trash did not say where the item went"))?;
+    Ok(Trashed {
+        from,
+        file,
+        info: None,
+    })
+}
+
+fn put_in_folder(root: &Path, from: PathBuf) -> io::Result<Trashed> {
+    let files = root.join("files");
+    let infos = root.join("info");
+    fs::create_dir_all(&files)?;
+    fs::create_dir_all(&infos)?;
+    let base = from
+        .file_name()
+        .map_or_else(|| OsString::from("item"), ToOwned::to_owned);
+    let date = civil_date(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs()),
+    );
+    for attempt in 1..10_000 {
+        let mut name = base.clone();
+        if attempt > 1 {
+            name.push(format!(".{attempt}"));
+        }
+        let mut info_name = name.clone();
+        info_name.push(".trashinfo");
+        let info = infos.join(&info_name);
+        let file = files.join(&name);
+        let mut out = match File::options().write(true).create_new(true).open(&info) {
+            Ok(out) => out,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        if fs::symlink_metadata(&file).is_ok() {
+            drop(out);
+            let _ = fs::remove_file(&info);
+            continue;
+        }
+        let written = write!(
+            out,
+            "[Trash Info]\nPath={}\nDeletionDate={date}\n",
+            encoded(&from)
+        )
+        .and_then(|()| out.sync_all());
+        drop(out);
+        let moved = written.and_then(|()| fs::rename(&from, &file));
+        if let Err(error) = moved {
+            let _ = fs::remove_file(&info);
+            return Err(error);
+        }
+        return Ok(Trashed {
+            from,
+            file,
+            info: Some(info),
+        });
+    }
+    Err(io::Error::other("the trash has too many items with this name"))
 }
 
 #[cfg(test)]
@@ -235,6 +298,30 @@ mod tests {
         let trash = Trash::at(dir.join("Trash"));
         assert!(trash.put(&dir.join("gone.epub")).is_err());
         assert!(fs::read_dir(dir.join("Trash/info")).map_or(true, |mut found| found.next().is_none()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_trash_takes_an_item_and_gives_it_back_without_replacing_new_work() {
+        let dir = scratch("system");
+        let trash = Trash::home().unwrap();
+        let path = dir.join("my book.epub");
+        fs::write(&path, b"old copy").unwrap();
+        let trashed = trash.put(&path).unwrap();
+        assert!(!path.exists());
+        let home_trash = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".Trash");
+        assert!(trashed.in_trash().starts_with(&home_trash), "{}", trashed.in_trash().display());
+        assert_eq!(fs::read(trashed.in_trash()).unwrap(), b"old copy");
+        trashed.restore().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"old copy");
+        let trashed = trash.put(&path).unwrap();
+        let in_trash = trashed.in_trash().to_owned();
+        fs::write(&path, b"new work").unwrap();
+        assert_eq!(trashed.restore().unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"new work");
+        assert_eq!(fs::read(&in_trash).unwrap(), b"old copy");
+        fs::remove_file(&in_trash).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 
