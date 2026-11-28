@@ -1157,6 +1157,37 @@ fn a_data_folder_that_will_not_move_brings_the_trashed_file_back() {
     assert!(fs::read_dir(trash_root.join("info")).unwrap().next().is_none());
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn a_data_folder_that_will_not_move_brings_the_copy_back_from_the_macos_trash() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("macos-trash-rollback");
+    let path = scratch.copy(SOURCE, "book.epub");
+    let library = scratch.library();
+    let book = shelved(&library, &path);
+    let copy = book.path().to_owned();
+    let copy_bytes = fs::read(&copy).unwrap();
+    let key = key_of(&book);
+    let (anchor, _) = whole_range_in_second_line(&book, first_text_chapter(&book));
+    library.add_mark(key, anchor, None).unwrap();
+    drop(book);
+    let books = scratch.data().join("books");
+    let in_trash = PathBuf::from(std::env::var_os("HOME").unwrap())
+        .join(".Trash")
+        .join(copy.file_name().unwrap());
+    let before = fs::symlink_metadata(&in_trash).is_ok();
+    fs::set_permissions(&books, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = library.remove_with(key, true, true, &Trash::home().unwrap());
+    fs::set_permissions(&books, fs::Permissions::from_mode(0o755)).unwrap();
+    let error = result.unwrap_err();
+    assert!(error.user_message().contains("Jadeslip's data for this book"), "{error:?}");
+    assert_eq!(fs::read(&copy).unwrap(), copy_bytes, "the copy came back from the Trash");
+    assert!(path.exists());
+    assert!(books.join(key_hex(key)).join(MARKS_FILE).exists());
+    assert!(library.entry(key).is_some());
+    assert_eq!(fs::symlink_metadata(&in_trash).is_ok(), before);
+}
+
 #[test]
 fn a_failed_removal_keeps_a_file_made_since_and_says_where_the_trashed_copy_is() {
     use crate::commit::seam::install;
