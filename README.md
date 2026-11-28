@@ -27,7 +27,7 @@ Get the file for your system from the [latest release](https://github.com/gravew
 | System | File | Size |
 |---|---|---:|
 | Windows 10 or 11, 64-bit | `Jadeslip_<version>_x64-setup.exe` | 5 MB |
-| macOS 12 or later, Apple silicon or Intel | `Jadeslip_<version>_universal.dmg` | 15 MB |
+| macOS 12 or later, Apple silicon or Intel | `Jadeslip_<version>_universal.dmg` | 17 MB |
 | Linux, most distributions | `Jadeslip_<version>_amd64.AppImage` | 86 MB |
 | Ubuntu, Debian, Linux Mint | `Jadeslip_<version>_amd64.deb` | 8 MB |
 
