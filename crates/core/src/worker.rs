@@ -204,7 +204,36 @@ fn run_chapter<E: PatternEngine>(
     )
 }
 
+#[cfg(target_os = "macos")]
+fn exit_on_parent_exit() {
+    let parent = unsafe { libc::getppid() };
+    let queue = unsafe { libc::kqueue() };
+    let mut watch: libc::kevent = unsafe { std::mem::zeroed() };
+    watch.ident = parent as usize;
+    watch.filter = libc::EVFILT_PROC;
+    watch.flags = libc::EV_ADD;
+    watch.fflags = libc::NOTE_EXIT;
+    let watching = parent != 1
+        && queue != -1
+        && unsafe { libc::kevent(queue, &watch, 1, std::ptr::null_mut(), 0, std::ptr::null()) }
+            == 0
+        && unsafe { libc::getppid() } == parent;
+    if !watching {
+        unsafe { libc::_exit(0) };
+    }
+    std::thread::spawn(move || {
+        let mut fired: libc::kevent = unsafe { std::mem::zeroed() };
+        while unsafe { libc::kevent(queue, std::ptr::null(), 0, &mut fired, 1, std::ptr::null()) }
+            == -1
+            && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+        {}
+        unsafe { libc::_exit(0) };
+    });
+}
+
 fn worker_main<E: PatternEngine>() -> Option<()> {
+    #[cfg(target_os = "macos")]
+    exit_on_parent_exit();
     let requests = exit_on_parent_close();
     let mut out = BufWriter::new(io::stdout());
     let mut compiled = None;
@@ -271,6 +300,8 @@ struct Worker {
     stdin: ChildStdin,
     replies: Receiver<Reply>,
     book: u64,
+    #[cfg(target_os = "macos")]
+    memory_cap: u64,
     #[cfg(windows)]
     _job: Option<job::Job>,
 }
@@ -282,8 +313,93 @@ impl Drop for Worker {
     }
 }
 
+#[cfg(target_os = "macos")]
+struct OpenFds(Vec<libc::proc_fdinfo>);
+
+#[cfg(target_os = "macos")]
+impl OpenFds {
+    fn sized_for_this_process() -> OpenFds {
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDLISTFDS,
+                0,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let listed = usize::try_from(bytes).unwrap_or(0) / size_of::<libc::proc_fdinfo>();
+        OpenFds(Vec::with_capacity(listed + 64))
+    }
+
+    unsafe fn close_on_exec_above(&mut self, keep: i32) -> io::Result<()> {
+        let size = size_of::<libc::proc_fdinfo>();
+        let bytes = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDLISTFDS,
+                0,
+                self.0.as_mut_ptr().cast(),
+                (self.0.capacity() * size) as libc::c_int,
+            )
+        };
+        if bytes <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let listed = bytes as usize / size;
+        if listed == self.0.capacity() {
+            for fd in keep + 1..unsafe { libc::getdtablesize() } {
+                unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
+            return Ok(());
+        }
+        for ix in 0..listed {
+            let fd = unsafe { (*self.0.as_ptr().add(ix)).proc_fd };
+            if fd > keep {
+                unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+struct OpenFds;
+
+#[cfg(all(unix, not(target_os = "macos")))]
+impl OpenFds {
+    fn sized_for_this_process() -> OpenFds {
+        OpenFds
+    }
+
+    unsafe fn close_on_exec_above(&mut self, keep: i32) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::close_range(
+                keep as libc::c_uint + 1,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC as libc::c_int,
+            )
+        };
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn footprint(pid: u32) -> Option<u64> {
+    let mut usage: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    let got = unsafe {
+        libc::proc_pid_rusage(
+            pid as libc::c_int,
+            libc::RUSAGE_INFO_V2,
+            (&raw mut usage).cast(),
+        )
+    };
+    (got == 0).then_some(usage.ri_phys_footprint)
+}
+
 #[cfg(unix)]
-fn harden_child(book_fd: i32, parent: libc::pid_t, memory_cap: u64) -> io::Result<()> {
+fn harden_child(book_fd: i32, parent: libc::pid_t, open_fds: &mut OpenFds) -> io::Result<()> {
     let check = |result: libc::c_int| {
         if result == -1 {
             Err(io::Error::last_os_error())
@@ -305,23 +421,25 @@ fn harden_child(book_fd: i32, parent: libc::pid_t, memory_cap: u64) -> io::Resul
         } else {
             check(libc::dup2(book_fd, BOOK_FD))?;
         }
-        #[cfg(target_os = "linux")]
-        libc::close_range(
-            BOOK_FD as libc::c_uint + 1,
-            libc::c_uint::MAX,
-            libc::CLOSE_RANGE_CLOEXEC as libc::c_int,
-        );
-        let memory = libc::rlimit {
-            rlim_cur: memory_cap,
-            rlim_max: memory_cap,
-        };
-        check(libc::setrlimit(libc::RLIMIT_AS, &memory))?;
+        open_fds.close_on_exec_above(BOOK_FD)?;
         let no_core = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
         };
         check(libc::setrlimit(libc::RLIMIT_CORE, &no_core))?;
         libc::setpriority(libc::PRIO_PROCESS, 0, WORKER_NICE);
+    }
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn cap_address_space(memory_cap: u64) -> io::Result<()> {
+    let memory = libc::rlimit {
+        rlim_cur: memory_cap,
+        rlim_max: memory_cap,
+    };
+    if unsafe { libc::setrlimit(libc::RLIMIT_AS, &memory) } == -1 {
+        return Err(io::Error::last_os_error());
     }
     Ok(())
 }
@@ -415,10 +533,19 @@ impl Worker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        let mut open_fds = OpenFds::sized_for_this_process();
         unsafe {
-            command.pre_exec(move || harden_child(book_fd, parent, memory_cap));
+            command.pre_exec(move || {
+                harden_child(book_fd, parent, &mut open_fds)?;
+                #[cfg(not(target_os = "macos"))]
+                cap_address_space(memory_cap)?;
+                Ok(())
+            });
         }
-        Worker::connect(command.spawn()?, BOOK_FD as u64)
+        let worker = Worker::connect(command.spawn()?, BOOK_FD as u64)?;
+        #[cfg(target_os = "macos")]
+        let worker = worker.capped_at(memory_cap);
+        Ok(worker)
     }
 
     #[cfg(windows)]
@@ -463,9 +590,27 @@ impl Worker {
             stdin,
             replies,
             book,
+            #[cfg(target_os = "macos")]
+            memory_cap: u64::MAX,
             #[cfg(windows)]
             _job: None,
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    fn capped_at(mut self, memory_cap: u64) -> Worker {
+        self.memory_cap = memory_cap;
+        self
+    }
+
+    #[cfg(target_os = "macos")]
+    fn over_cap(&self) -> bool {
+        footprint(self.child.id()).is_some_and(|used| used > self.memory_cap)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn over_cap(&self) -> bool {
+        false
     }
 
     fn request(&mut self, request: &Request) -> io::Result<()> {
@@ -490,6 +635,9 @@ impl Worker {
         while Instant::now() < deadline {
             if stopped() {
                 return Err(Started::Stopped);
+            }
+            if self.over_cap() {
+                return Err(Started::Died);
             }
             match self.replies.recv_timeout(POLL) {
                 Ok(Reply::Ready) => return Ok(()),
@@ -539,7 +687,7 @@ fn wait_for_chapter(worker: &mut Worker, run: &Run, chapter: ChapterIx) -> (Outc
             return (Outcome::Limited(hits), false);
         }
         let now = Instant::now();
-        if now >= deadline {
+        if now >= deadline || worker.over_cap() {
             return (Outcome::Limited(hits), false);
         }
         match worker.replies.recv_timeout(POLL.min(deadline - now)) {

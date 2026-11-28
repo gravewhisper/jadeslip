@@ -4,7 +4,7 @@ mod common;
 use common::{fixture, scratch, tiny_book, truth};
 use jadeslip_core::{
     BlockChange, BlockEdits, BlockIx, Book, CancelToken, Case, ChapterIx, DEFAULT_LIMITS, Hit,
-    Query, Reader, SearchEnd, SearchEvent, SearchOptions, SearchScope, probe_worker,
+    Query, SearchEnd, SearchEvent, SearchOptions, SearchScope,
 };
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -96,6 +96,127 @@ fn children_of_me() -> Vec<u32> {
     children_of(std::process::id())
 }
 
+#[cfg(target_os = "macos")]
+fn children_of(parent: u32) -> Vec<u32> {
+    let mut pids = vec![0 as libc::pid_t; 4096];
+    let found = unsafe {
+        libc::proc_listchildpids(
+            parent as libc::pid_t,
+            pids.as_mut_ptr().cast(),
+            (pids.len() * size_of::<libc::pid_t>()) as libc::c_int,
+        )
+    };
+    assert!(
+        found >= 0,
+        "proc_listchildpids({parent}): {}",
+        std::io::Error::last_os_error()
+    );
+    pids.truncate(found as usize);
+    pids.into_iter().map(|pid| pid as u32).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn is_worker(pid: u32) -> bool {
+    let mut name = [0u8; 64];
+    let len = unsafe {
+        libc::proc_name(
+            pid as libc::pid_t,
+            name.as_mut_ptr().cast(),
+            name.len() as u32,
+        )
+    };
+    len > 0 && name[..len as usize] == *b"jadeslip-worker"
+}
+
+#[cfg(target_os = "macos")]
+fn alive(pid: u32) -> bool {
+    if unsafe { libc::kill(pid as libc::pid_t, 0) } == -1 {
+        let error = std::io::Error::last_os_error();
+        assert_eq!(error.raw_os_error(), Some(libc::ESRCH), "kill({pid}, 0): {error}");
+        return false;
+    }
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::pid_t,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if got != size {
+        let error = std::io::Error::last_os_error();
+        assert_eq!(error.raw_os_error(), Some(libc::ESRCH), "proc_pidinfo({pid}): {error}");
+        return false;
+    }
+    info.pbi_status != libc::SZOMB
+}
+
+#[cfg(target_os = "macos")]
+fn footprint(pid: u32) -> Option<u64> {
+    let mut usage: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    let got = unsafe {
+        libc::proc_pid_rusage(
+            pid as libc::pid_t,
+            libc::RUSAGE_INFO_V2,
+            (&raw mut usage).cast(),
+        )
+    };
+    (got == 0).then_some(usage.ri_phys_footprint)
+}
+
+#[cfg(target_os = "macos")]
+fn open_fds(pid: u32) -> Vec<(String, String)> {
+    let out = Command::new("lsof")
+        .args(["-n", "-P", "-F", "ftn", "-p", &pid.to_string()])
+        .output()
+        .expect("lsof runs");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut fds: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        if let Some(fd) = line.strip_prefix('f') {
+            fds.push((fd.to_owned(), String::new()));
+        } else if let Some(kind) = line.strip_prefix('t')
+            && let Some(last) = fds.last_mut()
+        {
+            last.1 = format!("{kind} ");
+        } else if let Some(name) = line.strip_prefix('n')
+            && let Some(last) = fds.last_mut()
+        {
+            last.1.push_str(name);
+        }
+    }
+    let mut numbered: Vec<(String, String)> = fds
+        .into_iter()
+        .filter(|(fd, _)| fd.parse::<u32>().is_ok())
+        .collect();
+    numbered.sort_by_key(|(fd, _)| fd.parse::<u32>().unwrap());
+    assert!(!numbered.is_empty(), "lsof saw no fds for {pid}: {text}");
+    numbered
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_fds(pid: u32) -> Vec<(String, String)> {
+    let mut names: Vec<String> = fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .map(|fd| fd.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .map(|fd| {
+            let target = fs::read_link(format!("/proc/{pid}/fd/{fd}"))
+                .map(|target| target.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (fd, target)
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
 fn children_of(parent: u32) -> Vec<u32> {
     let mut found = Vec::new();
     let Ok(tasks) = fs::read_dir(format!("/proc/{parent}/task")) else {
@@ -112,6 +233,7 @@ fn children_of(parent: u32) -> Vec<u32> {
     found
 }
 
+#[cfg(not(target_os = "macos"))]
 fn is_worker(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/comm"))
         .is_ok_and(|comm| comm.starts_with("jadeslip-wor"))
@@ -124,6 +246,7 @@ fn workers_of_me() -> Vec<u32> {
         .collect()
 }
 
+#[cfg(not(target_os = "macos"))]
 fn alive(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
         stat.rsplit(')')
@@ -501,6 +624,7 @@ fn cancelling_returns_within_a_frame_and_kills_every_worker() {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn worker_limit(pid: u32, name: &str) -> String {
     let limits = fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();
     limits
@@ -513,14 +637,20 @@ fn worker_limit(pid: u32, name: &str) -> String {
 #[test]
 fn the_allocation_cap_really_refuses_and_a_memory_eater_only_loses_its_chapter() {
     let _serial = one_at_a_time();
-    let reader = Reader::open(File::open(fixture("toc-none")).unwrap(), DEFAULT_LIMITS).unwrap();
-    let cap = 256u64 << 20;
-    let (small_refused, _) = probe_worker(&worker_exe(), &reader, cap, 64 << 20).unwrap();
-    assert!(!small_refused, "an allocation under the cap must succeed");
-    let (big_refused, _) = probe_worker(&worker_exe(), &reader, cap, 512 << 20).unwrap();
-    assert!(big_refused, "an allocation over the cap must be refused");
-    let (uncapped_refused, _) = probe_worker(&worker_exe(), &reader, 4 << 30, 512 << 20).unwrap();
-    assert!(!uncapped_refused, "the refusal comes from the cap");
+    #[cfg(not(target_os = "macos"))]
+    {
+        use jadeslip_core::{Reader, probe_worker};
+        let reader =
+            Reader::open(File::open(fixture("toc-none")).unwrap(), DEFAULT_LIMITS).unwrap();
+        let cap = 256u64 << 20;
+        let (small_refused, _) = probe_worker(&worker_exe(), &reader, cap, 64 << 20).unwrap();
+        assert!(!small_refused, "an allocation under the cap must succeed");
+        let (big_refused, _) = probe_worker(&worker_exe(), &reader, cap, 512 << 20).unwrap();
+        assert!(big_refused, "an allocation over the cap must be refused");
+        let (uncapped_refused, _) =
+            probe_worker(&worker_exe(), &reader, 4 << 30, 512 << 20).unwrap();
+        assert!(!uncapped_refused, "the refusal comes from the cap");
+    }
 
     let text = "ab ".repeat(2_000_000);
     let book = tiny(
@@ -531,19 +661,68 @@ fn the_allocation_cap_really_refuses_and_a_memory_eater_only_loses_its_chapter()
             "<p>tail ab</p>",
         ],
     );
+    #[cfg(not(target_os = "macos"))]
+    let cap = 96u64 << 20;
+    #[cfg(target_os = "macos")]
+    let cap = 32u64 << 20;
     let tight = SearchOptions {
-        memory_cap: 96 << 20,
+        memory_cap: cap,
         chapter_deadline: Duration::from_secs(20),
         threads: 1,
+        delay: Some(Arc::new(|chapter: ChapterIx| {
+            if chapter.0 == 2 {
+                Duration::from_millis(300)
+            } else {
+                Duration::ZERO
+            }
+        })),
         ..options()
     };
+    #[cfg(target_os = "macos")]
+    let (peaks, sampling) = {
+        let peaks = Arc::new(Mutex::new(BTreeMap::<u32, u64>::new()));
+        let sampling = Arc::new(AtomicBool::new(true));
+        let sampler = {
+            let peaks = peaks.clone();
+            let sampling = sampling.clone();
+            std::thread::spawn(move || {
+                while sampling.load(Ordering::Relaxed) {
+                    for pid in workers_of_me() {
+                        if let Some(used) = footprint(pid) {
+                            let mut peaks = peaks.lock().unwrap();
+                            let peak = peaks.entry(pid).or_default();
+                            *peak = (*peak).max(used);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        (peaks, (sampling, sampler))
+    };
+    let started = Instant::now();
     let (seen, end) = run(&book, &regex(r"(?s)(?:(?=.).)*Q", Case::Sensitive), &tight);
-    println!("eater: {end:?} limited {:?}", seen.limited);
+    println!("eater: {end:?} limited {:?} in {:?}", seen.limited, started.elapsed());
     assert_eq!(end, SearchEnd::TooSlow { limited: 1 });
     assert_eq!(seen.limited, vec![1]);
     assert_eq!(seen.done, 3);
+    #[cfg(target_os = "macos")]
+    {
+        let (sampling, sampler) = sampling;
+        sampling.store(false, Ordering::Relaxed);
+        sampler.join().unwrap();
+        let peaks = peaks.lock().unwrap().clone();
+        println!("worker footprint peaks {peaks:?}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let (&eater, &eaten) = peaks.iter().max_by_key(|(_, used)| **used).unwrap();
+        assert!(eaten > cap / 2, "the eater never grew: {peaks:?}");
+        assert!(eaten < cap + (8 << 20), "the eater outgrew the cap: {peaks:?}");
+        assert!(peaks.len() >= 2, "the eater's worker was never replaced: {peaks:?}");
+        assert!(!alive(eater), "the eater's worker is still running");
+    }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_worker_has_only_its_pipes_and_the_book_open() {
     let _serial = one_at_a_time();
@@ -551,7 +730,10 @@ fn a_worker_has_only_its_pipes_and_the_book_open() {
     let path = dir.join("copy.epub");
     fs::copy(fixture("toc-none"), &path).unwrap();
     let lock = dir.join("held");
-    let _holding_a_private_file = File::create(&lock).unwrap();
+    let held = File::create(&lock).unwrap();
+    let inheritable =
+        unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&held), libc::F_DUPFD, 64) };
+    assert!(inheritable >= 64, "{}", std::io::Error::last_os_error());
     let book = Arc::new(open_book(&path, "fds-data"));
     let token = CancelToken::default();
     let searching = {
@@ -574,28 +756,28 @@ fn a_worker_has_only_its_pipes_and_the_book_open() {
     };
     assert!(wait_until(Duration::from_secs(5), || !workers_of_me().is_empty()));
     let pid = workers_of_me()[0];
+    let last_fd = if cfg!(target_os = "macos") { "4" } else { "3" };
     assert!(wait_until(Duration::from_secs(2), || {
-        fs::read_dir(format!("/proc/{pid}/fd"))
-            .is_ok_and(|fds| fds.flatten().any(|fd| fd.file_name() == "3"))
+        open_fds(pid).iter().any(|(fd, _)| fd == last_fd)
     }));
-    let mut names: Vec<String> = fs::read_dir(format!("/proc/{pid}/fd"))
-        .unwrap()
-        .flatten()
-        .map(|fd| fd.file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    let links: Vec<String> = names
-        .iter()
-        .filter_map(|fd| fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok())
-        .map(|target| target.to_string_lossy().into_owned())
-        .collect();
+    let (names, links): (Vec<String>, Vec<String>) = open_fds(pid).into_iter().unzip();
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(names, ["0", "1", "2", "3"], "{links:?}");
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(names, ["0", "1", "2", "3", "4"], "{links:?}");
+        assert!(links[4].starts_with("KQUEUE "), "{}", links[4]);
+    }
     assert!(links[3].ends_with("copy.epub"), "{}", links[3]);
     assert!(links.iter().all(|target| !target.contains("commit.lock")));
     assert!(links.iter().all(|target| !target.contains("held")));
-    let memory = worker_limit(pid, "Max address space");
-    assert!(memory.contains(&(1u64 << 30).to_string()), "{memory}");
-    assert!(worker_limit(pid, "Max core file size").contains(" 0 "));
+    #[cfg(target_os = "linux")]
+    {
+        let memory = worker_limit(pid, "Max address space");
+        assert!(memory.contains(&(1u64 << 30).to_string()), "{memory}");
+        assert!(worker_limit(pid, "Max core file size").contains(" 0 "));
+    }
+    unsafe { libc::close(inheritable) };
     token.cancel();
     assert_eq!(searching.join().unwrap(), SearchEnd::Cancelled);
 }
@@ -783,6 +965,7 @@ fn a_parent_killed_with_sigkill_leaves_no_worker() {
     };
     assert!(wait_until(Duration::from_secs(10), || workers().len() == 4));
     let before = workers();
+    assert!(before.iter().all(|pid| alive(*pid)), "{before:?}");
     unsafe { libc::kill(parent_pid as i32, libc::SIGKILL) };
     parent.wait().unwrap();
     let killed_at = Instant::now();
@@ -795,6 +978,14 @@ fn a_parent_killed_with_sigkill_leaves_no_worker() {
     println!("workers gone {:?} after the kill", killed_at.elapsed());
 }
 
+#[cfg(target_os = "macos")]
+fn peak_rss_mib() -> u64 {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+    usage.ru_maxrss as u64 >> 20
+}
+
+#[cfg(not(target_os = "macos"))]
 fn peak_rss_mib() -> u64 {
     let status = fs::read_to_string("/proc/self/status").unwrap();
     let line = status
