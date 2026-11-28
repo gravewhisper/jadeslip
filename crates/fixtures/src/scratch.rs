@@ -7,6 +7,23 @@ const PREFIX: &str = "jadeslip-test-";
 
 unsafe extern "C" {
     fn atexit(callback: extern "C" fn()) -> c_int;
+    #[cfg(unix)]
+    fn kill(pid: c_int, signal: c_int) -> c_int;
+}
+
+#[cfg(unix)]
+fn process_gone(pid: u32) -> bool {
+    const ESRCH: i32 = 3;
+    let Ok(pid) = c_int::try_from(pid) else {
+        return false;
+    };
+    let probed = unsafe { kill(pid, 0) };
+    probed == -1 && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)
+}
+
+#[cfg(not(unix))]
+fn process_gone(pid: u32) -> bool {
+    !Path::new(&format!("/proc/{pid}")).exists()
 }
 
 fn root_of(pid: u32) -> PathBuf {
@@ -28,7 +45,7 @@ fn remove_roots_of_dead_processes() {
             .and_then(|name| name.strip_prefix(PREFIX))
             .and_then(|pid| pid.parse::<u32>().ok());
         if let Some(pid) = pid
-            && !Path::new(&format!("/proc/{pid}")).exists()
+            && process_gone(pid)
         {
             let _ = fs::remove_dir_all(entry.path());
         }

@@ -112,9 +112,21 @@ fn stage_owner_gone(name: &str) -> bool {
     else {
         return false;
     };
-    pid != std::process::id()
-        && Path::new("/proc/self").exists()
-        && !Path::new("/proc").join(pid.to_string()).exists()
+    pid != std::process::id() && process_gone(pid)
+}
+
+#[cfg(unix)]
+fn process_gone(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    let probed = unsafe { libc::kill(pid, 0) };
+    probed == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[cfg(not(unix))]
+fn process_gone(_pid: u32) -> bool {
+    false
 }
 
 impl Library {
