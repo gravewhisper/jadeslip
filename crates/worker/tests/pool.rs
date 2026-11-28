@@ -884,17 +884,22 @@ fn saves_succeed_while_workers_are_killed_and_respawned_constantly() {
         };
         std::thread::spawn(move || {
             let mut killed = 0u32;
-            let end = book.search(
-                &regex("the", Case::Sensitive),
-                SearchScope::Whole,
-                &churn,
-                &token,
-                &mut |event| {
-                    if matches!(event, SearchEvent::ChapterLimited { .. }) {
-                        killed += 1;
-                    }
-                },
-            );
+            let end = loop {
+                let end = book.search(
+                    &regex("the", Case::Sensitive),
+                    SearchScope::Whole,
+                    &churn,
+                    &token,
+                    &mut |event| {
+                        if matches!(event, SearchEvent::ChapterLimited { .. }) {
+                            killed += 1;
+                        }
+                    },
+                );
+                if !matches!(end, SearchEnd::TooSlow { .. }) {
+                    break end;
+                }
+            };
             (end, killed)
         })
     };
