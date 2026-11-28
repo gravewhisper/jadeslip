@@ -183,9 +183,9 @@ pub fn guarded<T, E: From<String>>(work: impl FnOnce() -> Result<T, E>) -> Resul
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(not(feature = "e2e"), target_os = "macos"))]
 const DATA_IN_HOME: &str = "Library/Application Support/dev.jadeslip.app";
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(not(feature = "e2e"), unix, not(target_os = "macos")))]
 const DATA_IN_HOME: &str = ".local/share/jadeslip";
 
 pub(crate) fn data_dir() -> Result<PathBuf, Error> {
