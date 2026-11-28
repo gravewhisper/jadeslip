@@ -27,6 +27,8 @@ cp /usr/share/hunspell/de_DE.aff ~/.local/share/jadeslip/dictionaries/de.aff
 cp /usr/share/hunspell/de_DE.dic ~/.local/share/jadeslip/dictionaries/de.dic
 ```
 
+On macOS, the folder is `~/Library/Application Support/dev.jadeslip.app/dictionaries`, and on Windows it is `%LOCALAPPDATA%\dev.jadeslip.app\dictionaries`.
+
 Both files need the same name, made of letters, digits, `-` or `_`. The `SET` line in the `.aff` file names its character set, and files in UTF-8 or a legacy set such as ISO8859-1 both work. Good sources are your distribution's `hunspell-*` packages, the LibreOffice dictionaries, and `github.com/wooorm/dictionaries`. Check each dictionary's licence before you share it.
 
 A book is checked with the dictionary that matches its language tag, first exactly and then by the part before the `-`, so `de.aff` serves a book tagged `de-AT`. Books with no matching dictionary keep the English behaviour. To pick a dictionary by hand for one book, open Text size, font and spacing (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>), go to its Spelling tab and choose under Spelling language. Spelling marks turn on and off in Preferences (<kbd>Ctrl</kbd>+<kbd>,</kbd>), under Spelling. A dictionary that cannot be read shows a message and is skipped.

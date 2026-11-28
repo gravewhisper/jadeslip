@@ -140,9 +140,10 @@ Other numbers: a one-chapter save takes about 55 ms, and a plain search through 
 | System | Data folder |
 |---|---|
 | Linux | `~/.local/share/jadeslip/` |
+| macOS | `~/Library/Application Support/dev.jadeslip.app/` |
 | Windows | `%LOCALAPPDATA%\dev.jadeslip.app\` |
 
-On Windows, removing a book from the shelf keeps its files in the data folder for now. Linux can move them to the trash.
+On Windows, removing a book from the shelf keeps its files in the data folder for now. Linux and macOS can move them to the trash.
 
 **Command line.**
 
