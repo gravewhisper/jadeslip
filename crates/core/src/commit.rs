@@ -258,8 +258,12 @@ fn name_bytes(name: &OsStr) -> &[u8] {
 
 fn temp_prefix(book: &Path) -> Vec<u8> {
     let name = name_bytes(book.file_name().unwrap_or_default());
+    let mut cut = name.len().min(MAX_NAME_IN_TEMP);
+    while cut > 0 && cut < name.len() && name[cut] & 0xC0 == 0x80 {
+        cut -= 1;
+    }
     let mut prefix = vec![b'.'];
-    prefix.extend_from_slice(&name[..name.len().min(MAX_NAME_IN_TEMP)]);
+    prefix.extend_from_slice(&name[..cut]);
     prefix.push(b'-');
     prefix.extend_from_slice(&hex_of(&Sha256::digest(name).into()).as_bytes()[..16]);
     prefix.extend_from_slice(TEMP_MARK.as_bytes());
