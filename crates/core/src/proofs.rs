@@ -387,7 +387,7 @@ fn check_book_bytes(bytes: Vec<u8>) {
     if let Ok(reader) = Reader::open(Memory(bytes), DEFAULT_LIMITS) {
         for row in reader.rows().iter().take(16) {
             let _ = reader.visible_text(row.ix);
-            let _ = reader.locate(row.ix, VisRange { start: 1, end: 3 });
+            let _ = reader.locate_many(row.ix, &[VisRange { start: 1, end: 3 }]);
         }
     }
 }

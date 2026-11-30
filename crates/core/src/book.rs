@@ -414,10 +414,6 @@ impl<R: ReadAt> Reader<R> {
             .map_or_else(VisibleText::empty, |model| model.text))
     }
 
-    pub fn locate(&self, ix: ChapterIx, range: VisRange) -> Result<DomRange, Error> {
-        Ok(self.visible_text(ix)?.to_dom(range))
-    }
-
     pub fn locate_many(&self, ix: ChapterIx, ranges: &[VisRange]) -> Result<Vec<DomRange>, Error> {
         let visible = self.visible_text(ix)?;
         Ok(ranges.iter().map(|range| visible.to_dom(*range)).collect())
