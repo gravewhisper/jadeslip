@@ -6,6 +6,7 @@ mod external;
 mod headings;
 mod history;
 mod library;
+mod runs;
 mod schemes;
 mod search;
 mod session;

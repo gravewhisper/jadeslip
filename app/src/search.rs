@@ -1,13 +1,14 @@
-use serde::{Deserialize, Serialize};
+use crate::runs::{Previous, Run, Runs};
 use jadeslip_core::{
-    AppliedReplace, Book, CancelToken, Case, ChapterRev, CleanRule, Error, FixOffer, Hit, Query,
-    Reader, ReplaceExclusion, ReplacePreview, ReplaceRequest, RuleTally, SearchEnd, SearchEvent,
+    AppliedReplace, Book, Case, ChapterRev, CleanRule, Error, FixOffer, Hit, Query, Reader,
+    ReplaceExclusion, ReplacePreview, ReplaceRequest, RuleTally, SearchEnd, SearchEvent,
     SearchOptions, SearchScope, TouchedChapter,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 const MAX_HITS: u32 = 100_000;
 const MAX_PREVIEW_ROWS: u32 = 5_000;
@@ -171,7 +172,7 @@ pub struct SearchBatch {
 }
 
 #[derive(Default)]
-struct Inbox {
+pub struct Inbox {
     groups: VecDeque<GroupView>,
     done: u32,
     total: u32,
@@ -180,6 +181,7 @@ struct Inbox {
     capped: bool,
     preview: Option<PreviewView>,
     end: Option<EndView>,
+    finished: Option<FinishedPreview>,
 }
 
 impl Inbox {
@@ -218,37 +220,13 @@ impl Inbox {
     }
 }
 
-struct SearchRun {
-    id: u64,
-    cancel: CancelToken,
-    inbox: Mutex<Inbox>,
-    arrived: Condvar,
-    finished_preview: Mutex<Option<FinishedPreview>>,
-}
-
 #[derive(Clone)]
 struct FinishedPreview {
     book: Arc<Book>,
     preview: Arc<ReplacePreview>,
 }
 
-impl SearchRun {
-    fn inbox(&self) -> MutexGuard<'_, Inbox> {
-        self.inbox
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn update(&self, change: impl FnOnce(&mut Inbox)) {
-        change(&mut self.inbox());
-        self.arrived.notify_all();
-    }
-}
-
-#[derive(Default)]
-pub struct Searches {
-    current: Mutex<Option<Arc<SearchRun>>>,
-}
+pub type Searches = Runs<Inbox>;
 
 fn titles_of(reader: &Reader<File>) -> HashMap<u32, String> {
     let mut titles = HashMap::new();
@@ -278,7 +256,7 @@ fn options() -> SearchOptions {
 }
 
 fn listen<'a>(
-    run: &'a SearchRun,
+    run: &'a Run<Inbox>,
     reader: &'a Reader<File>,
     titles: &'a HashMap<u32, String>,
 ) -> impl FnMut(SearchEvent) + 'a {
@@ -304,7 +282,7 @@ fn listen<'a>(
     }
 }
 
-fn run_search(book: &Book, query: &Query, scope: SearchScope, run: &SearchRun) -> SearchEnd {
+fn run_search(book: &Book, query: &Query, scope: SearchScope, run: &Run<Inbox>) -> SearchEnd {
     let reader = book.read();
     let titles = titles_of(&reader);
     book.search(
@@ -321,7 +299,7 @@ fn run_preview(
     request: &ReplaceRequest,
     scope: SearchScope,
     max_rows: u32,
-    run: &SearchRun,
+    run: &Run<Inbox>,
 ) -> SearchEnd {
     let reader = book.read();
     let titles = titles_of(&reader);
@@ -337,11 +315,13 @@ fn run_preview(
         Ok(preview) => {
             let view = PreviewView::from(&preview);
             let limited = preview.limited;
-            *lock_preview(run) = Some(FinishedPreview {
-                book: book.clone(),
-                preview: Arc::new(preview),
+            run.update(|inbox| {
+                inbox.finished = Some(FinishedPreview {
+                    book: book.clone(),
+                    preview: Arc::new(preview),
+                });
+                inbox.preview = Some(view);
             });
-            run.update(|inbox| inbox.preview = Some(view));
             if limited > 0 {
                 SearchEnd::TooSlow { limited }
             } else {
@@ -353,19 +333,7 @@ fn run_preview(
     }
 }
 
-fn lock_preview(run: &SearchRun) -> MutexGuard<'_, Option<FinishedPreview>> {
-    run.finished_preview
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 impl Searches {
-    fn current(&self) -> MutexGuard<'_, Option<Arc<SearchRun>>> {
-        self.current
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     pub fn start(&self, book: Arc<Book>, id: u64, request: SearchRequest, scope: SearchScope) {
         self.launch(id, move |run| {
             let query = request.query();
@@ -387,25 +355,9 @@ impl Searches {
         });
     }
 
-    fn launch(&self, id: u64, work: impl FnOnce(&SearchRun) -> SearchEnd + Send + 'static) {
-        let run = Arc::new(SearchRun {
-            id,
-            cancel: CancelToken::default(),
-            inbox: Mutex::new(Inbox::default()),
-            arrived: Condvar::new(),
-            finished_preview: Mutex::new(None),
-        });
-        {
-            let mut current = self.current();
-            if current.as_ref().is_some_and(|running| running.id > id) {
-                return;
-            }
-            if let Some(previous) = current.replace(run.clone()) {
-                previous.cancel.cancel();
-            }
-        }
-        std::thread::spawn(move || {
-            let attempt = std::panic::AssertUnwindSafe(|| work(&run));
+    fn launch(&self, id: u64, work: impl FnOnce(&Run<Inbox>) -> SearchEnd + Send + 'static) {
+        self.begin(id, Previous::YieldToNewer, move |run| {
+            let attempt = std::panic::AssertUnwindSafe(|| work(run));
             let end = std::panic::catch_unwind(attempt).unwrap_or_else(|_| {
                 SearchEnd::Failed("Something went wrong during this search.".to_owned())
             });
@@ -413,15 +365,8 @@ impl Searches {
         });
     }
 
-    pub fn cancel(&self, id: u64) {
-        if let Some(run) = self.current().as_ref().filter(|run| run.id == id) {
-            run.cancel.cancel();
-        }
-    }
-
     pub fn next(&self, id: u64) -> SearchBatch {
-        let run = self.current().as_ref().filter(|run| run.id == id).cloned();
-        let Some(run) = run else {
+        let Some(run) = self.get(id) else {
             return SearchBatch {
                 groups: Vec::new(),
                 done: 0,
@@ -433,19 +378,9 @@ impl Searches {
                 end: Some(EndView::Cancelled),
             };
         };
-        let until = Instant::now() + LONG_POLL;
-        let mut inbox = run.inbox();
-        while inbox.groups.is_empty() && inbox.end.is_none() {
-            let now = Instant::now();
-            if now >= until {
-                break;
-            }
-            inbox = run
-                .arrived
-                .wait_timeout(inbox, until - now)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
-        }
+        let mut inbox = run.wait(run.inbox(), LONG_POLL, |inbox| {
+            !inbox.groups.is_empty() || inbox.end.is_some()
+        });
         let groups = inbox.take_batch();
         SearchBatch {
             groups,
@@ -460,12 +395,7 @@ impl Searches {
     }
 
     fn preview_of(&self, id: u64) -> Option<FinishedPreview> {
-        let run = self
-            .current()
-            .as_ref()
-            .filter(|run| run.id == id)
-            .cloned()?;
-        lock_preview(&run).clone()
+        self.get(id)?.inbox().finished.clone()
     }
 }
 
@@ -514,25 +444,10 @@ fn end_of(result: Result<AppliedReplace, Error>) -> ApplyEnd {
 }
 
 #[derive(Default)]
-struct ApplyStatus {
+pub struct ApplyStatus {
     done: u32,
     total: u32,
     end: Option<ApplyEnd>,
-}
-
-struct ApplyRun {
-    id: u64,
-    cancel: CancelToken,
-    status: Mutex<ApplyStatus>,
-    arrived: Condvar,
-}
-
-impl ApplyRun {
-    fn status(&self) -> MutexGuard<'_, ApplyStatus> {
-        self.status
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
 }
 
 #[derive(Serialize)]
@@ -542,18 +457,9 @@ pub struct ApplyBatch {
     end: Option<ApplyEnd>,
 }
 
-#[derive(Default)]
-pub struct Applies {
-    current: Mutex<Option<Arc<ApplyRun>>>,
-}
+pub type Applies = Runs<ApplyStatus>;
 
 impl Applies {
-    fn current(&self) -> MutexGuard<'_, Option<Arc<ApplyRun>>> {
-        self.current
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     pub fn start(
         &self,
         book: Arc<Book>,
@@ -562,37 +468,22 @@ impl Applies {
         id: u64,
         exclude: Vec<ReplaceExclusion>,
     ) {
-        let run = Arc::new(ApplyRun {
-            id,
-            cancel: CancelToken::default(),
-            status: Mutex::new(ApplyStatus::default()),
-            arrived: Condvar::new(),
-        });
-        *self.current() = Some(run.clone());
         let finished = searches.preview_of(preview_id);
-        std::thread::spawn(move || {
+        self.begin(id, Previous::LeaveRunning, move |run| {
             let end = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                apply_now(&book, finished, &exclude, &run)
+                apply_now(&book, finished, &exclude, run)
             }))
             .unwrap_or_else(|_| ApplyEnd::Failed {
                 reason: "other",
                 message: "Something went wrong during this save. The book was not changed."
                     .to_owned(),
             });
-            run.status().end = Some(end);
-            run.arrived.notify_all();
+            run.update(|status| status.end = Some(end));
         });
     }
 
-    pub fn cancel(&self, id: u64) {
-        if let Some(run) = self.current().as_ref().filter(|run| run.id == id) {
-            run.cancel.cancel();
-        }
-    }
-
     pub fn next(&self, id: u64) -> ApplyBatch {
-        let run = self.current().as_ref().filter(|run| run.id == id).cloned();
-        let Some(run) = run else {
+        let Some(run) = self.get(id) else {
             return ApplyBatch {
                 done: 0,
                 total: 0,
@@ -602,20 +493,11 @@ impl Applies {
                 }),
             };
         };
-        let until = Instant::now() + LONG_POLL;
-        let mut status = run.status();
+        let status = run.inbox();
         let seen = status.done;
-        while status.done == seen && status.end.is_none() {
-            let now = Instant::now();
-            if now >= until {
-                break;
-            }
-            status = run
-                .arrived
-                .wait_timeout(status, until - now)
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .0;
-        }
+        let status = run.wait(status, LONG_POLL, |status| {
+            status.done != seen || status.end.is_some()
+        });
         ApplyBatch {
             done: status.done,
             total: status.total,
@@ -628,7 +510,7 @@ fn apply_now(
     book: &Arc<Book>,
     finished: Option<FinishedPreview>,
     exclude: &[ReplaceExclusion],
-    run: &ApplyRun,
+    run: &Run<ApplyStatus>,
 ) -> ApplyEnd {
     let Some(finished) = finished else {
         return ApplyEnd::Failed {
@@ -649,10 +531,10 @@ fn apply_now(
         &options(),
         &run.cancel,
         &mut |done, total| {
-            let mut status = run.status();
-            status.done = done;
-            status.total = total;
-            run.arrived.notify_all();
+            run.update(|status| {
+                status.done = done;
+                status.total = total;
+            })
         },
     ))
 }
