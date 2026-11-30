@@ -48,7 +48,7 @@ pub use backup::{BackupStatus, RevertTarget, resolve_identity};
 pub use book::{BookSummary, ChapterRow, Extracted, LinkTarget, Reader, RenderedChapter, Resource};
 pub use canon::proof;
 pub use chapter::VisibleText;
-pub use clean::{CleanRule, Matcher, Pattern, RULES, RuleSpec};
+pub use clean::{CleanRule, RULES, RuleSpec};
 pub use cover::{CoverFormat, CoverRef};
 pub use commit::{
     Book, CommitPhases, CommitReport, DraftFit, DraftOffer, HistoryPoint, PointChanges,
@@ -57,21 +57,15 @@ pub use edit::{AfterBlock, BlockChange, BlockEdits, BlockOrigin, SaveOutcome, Sa
 pub use history::{DiffKind, DiffPart, PointId, PointKind, Pruned};
 pub use library::{
     AddOutcome, CoverFound, CoverStamp, Library, LibraryConfig, Mark, Migration, Removal,
-    ResumePoint, ShelfAdd, ShelfEntry,
-    WordStamp, count_words, key_hex, parse_key,
+    ResumePoint, ShelfAdd, ShelfEntry, WordStamp, key_hex, parse_key,
 };
 pub use temp::TempFile;
 pub use trash::Trash;
-pub use manage::{
-    ChapterOp, DeletedChapter, DeletedId, Managed, NewBookMeta, RowRef, Spot, check_new_book,
-    new_book,
-};
+pub use manage::{ChapterOp, DeletedChapter, Managed, NewBookMeta, check_new_book};
 pub use package::{Toc, TocEntry, TocSource};
-pub use prefs::{
-    Keep, MAX_FONT_PX, MIN_FONT_PX, Pages, Prefs, ReadingFont, ShelfSort, ShelfView, Store, Theme,
-};
+pub use prefs::{Keep, Prefs, Store, Theme};
 pub use replace::{
-    AppliedReplace, CaseVariant, FixOffer, ReplaceExclusion, ReplacePreview, ReplaceRequest,
+    AppliedReplace, FixOffer, ReplaceExclusion, ReplacePreview, ReplaceRequest,
     RuleTally, TouchedChapter,
 };
 pub use sanitize::ChapterKind;
@@ -79,10 +73,7 @@ pub use search::{
     ByteBudget, CHAPTER_BYTE_BUDGET, Case, ChapterDelay, DEFAULT_MEMORY_CAP, Hit, Query, SearchEnd,
     SearchEvent, SearchOptions, SearchScope,
 };
-pub use searches::{
-    MAX_RECENT_SEARCHES, MAX_SAVED_SEARCHES, MAX_SEARCH_NAME_CHARS, SavedSearch, SearchMemory,
-    SearchQuery,
-};
+pub use searches::{SavedSearch, SearchMemory, SearchQuery};
 pub use spell::dictionaries::{
     SpellChoice, SpellLanguage, dictionaries_dir, installed, passage_tags, resolve,
 };
