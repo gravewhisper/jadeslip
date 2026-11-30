@@ -100,7 +100,6 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 #search-count{color:var(--ink);font-size:var(--fs-secondary);font-weight:600}
 .toolbar{position:absolute;z-index:4;left:0;top:0;visibility:hidden;opacity:0;transition:opacity .12s;display:flex;align-items:center;gap:2px;padding:var(--s1);border-radius:var(--r-popover);background:var(--pop);box-shadow:0 8px 24px var(--shadow)}
 .toolbar.near{visibility:visible;opacity:1}
-.sep{width:1px;height:20px;background:var(--line);margin:0 var(--s1)}
 .tool{font-weight:500}
 
 .wordcount{color:var(--muted);font-size:var(--fs-secondary);font-variant-numeric:tabular-nums;padding:0 var(--s2);white-space:nowrap}
