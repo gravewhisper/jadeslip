@@ -1,7 +1,6 @@
 const count = (value) => value.toLocaleString('en-US');
 const plural = (value, one, many) => `${count(value)} ${value === 1 ? one : many}`;
 
-export const MAX_PREVIEW_ROWS = 5000;
 export const UNDO_TEXT = 'To undo it, use Revert to backup, which returns the whole book to how it was before your first edit.';
 
 export const emptyChoices = () => ({ hits: new Set(), chapters: new Set() });
