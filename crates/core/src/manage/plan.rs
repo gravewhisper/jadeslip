@@ -1625,28 +1625,8 @@ fn clean_language(language: &str) -> Result<String, Error> {
 fn utc_now() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs()) as i64;
-    let days = seconds.div_euclid(86_400);
-    let left = seconds.rem_euclid(86_400);
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let of_era = shifted.rem_euclid(146_097);
-    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let day_of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_shift = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_shift + 2) / 5 + 1;
-    let month = if month_shift < 10 {
-        month_shift + 3
-    } else {
-        month_shift - 9
-    };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        left / 3_600,
-        left / 60 % 60,
-        left % 60
-    )
+        .map_or(0, |since| since.as_secs());
+    format!("{}Z", crate::trash::civil_date(seconds))
 }
 
 fn fresh_uuid(seed: &str) -> String {

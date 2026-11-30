@@ -110,7 +110,7 @@ fn encoded(path: &Path) -> String {
         .collect()
 }
 
-fn civil_date(seconds: u64) -> String {
+pub(crate) fn civil_date(seconds: u64) -> String {
     let days = (seconds / 86_400) as i64;
     let rest = seconds % 86_400;
     let shifted = days + 719_468;
