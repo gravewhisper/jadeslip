@@ -22,3 +22,10 @@ test('control heights come from the height scale', () => {
     }
   }
 });
+
+test('sepia defines every variable light defines', () => {
+  const names = (selector) => new Set(rules.filter((rule) => rule.selector === selector).flatMap((rule) => [...rule.body.matchAll(/(--[\w-]+):/g)].map(([, name]) => name)));
+  const light = names('.light');
+  assert.ok(light.size > 10);
+  assert.deepEqual([...names('.sepia')].sort(), [...light].sort());
+});
