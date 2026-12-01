@@ -1,6 +1,7 @@
 use crate::Error;
 use crate::searches::{MAX_SEARCHES_BYTES, SearchMemory};
 use crate::temp::TempFile;
+use crate::theme::{Palette, Rgb, derive};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::io::{Read, Write};
@@ -20,6 +21,8 @@ const DEFAULT_FONT_PX: u16 = 18;
 const DEFAULT_LINE_HEIGHT: u16 = 160;
 const DEFAULT_PARA_GAP: u16 = 60;
 const DEFAULT_WIDTH_PX: u16 = 636;
+pub const DEFAULT_CUSTOM_BG: Rgb = Rgb::hex(0x1B2430);
+pub const DEFAULT_CUSTOM_INK: Rgb = Rgb::hex(0xE3DCC8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +30,8 @@ pub enum Theme {
     #[default]
     Dark,
     Light,
+    Sepia,
+    Custom,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -134,6 +139,27 @@ fn width_px<'de, D: Deserializer<'de>>(from: D) -> Result<u16, D::Error> {
     })
 }
 
+const fn custom_bg() -> Rgb {
+    DEFAULT_CUSTOM_BG
+}
+
+const fn custom_ink() -> Rgb {
+    DEFAULT_CUSTOM_INK
+}
+
+fn colour_or<'de, D: Deserializer<'de>>(from: D, fallback: Rgb) -> Result<Rgb, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_str().and_then(Rgb::parse).unwrap_or(fallback))
+}
+
+fn lenient_custom_bg<'de, D: Deserializer<'de>>(from: D) -> Result<Rgb, D::Error> {
+    colour_or(from, DEFAULT_CUSTOM_BG)
+}
+
+fn lenient_custom_ink<'de, D: Deserializer<'de>>(from: D) -> Result<Rgb, D::Error> {
+    colour_or(from, DEFAULT_CUSTOM_INK)
+}
+
 const fn default_shown() -> bool {
     true
 }
@@ -148,6 +174,10 @@ fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
 pub struct Prefs {
     #[serde(default, deserialize_with = "lenient")]
     pub theme: Theme,
+    #[serde(default = "custom_bg", deserialize_with = "lenient_custom_bg")]
+    pub custom_bg: Rgb,
+    #[serde(default = "custom_ink", deserialize_with = "lenient_custom_ink")]
+    pub custom_ink: Rgb,
     #[serde(
         default = "default_of::<DEFAULT_FONT_PX>",
         deserialize_with = "clamped::<_, MIN_FONT_PX, MAX_FONT_PX, DEFAULT_FONT_PX>"
@@ -217,6 +247,8 @@ impl Default for Prefs {
     fn default() -> Prefs {
         Prefs {
             theme: Theme::default(),
+            custom_bg: DEFAULT_CUSTOM_BG,
+            custom_ink: DEFAULT_CUSTOM_INK,
             font_px: DEFAULT_FONT_PX,
             width: DEFAULT_WIDTH_PX,
             contents: true,
@@ -254,6 +286,21 @@ impl ReadingPace {
             && units >= minutes * SLOWEST_SAVED_PACE
             && units <= minutes * FASTEST_SAVED_PACE;
         sane.then_some(self)
+    }
+}
+
+impl Prefs {
+    pub fn background(&self) -> Rgb {
+        match self.theme {
+            Theme::Dark => Rgb::hex(0x14161B),
+            Theme::Light => Rgb::hex(0xF4F5F3),
+            Theme::Sepia => Rgb::hex(0xF4ECD8),
+            Theme::Custom => self.custom_bg,
+        }
+    }
+
+    pub fn custom_palette(&self) -> Option<Palette> {
+        (self.theme == Theme::Custom).then(|| derive(self.custom_bg, self.custom_ink))
     }
 }
 
@@ -343,7 +390,9 @@ mod tests {
     fn prefs_survive_a_new_store() {
         let dir = scratch("survive");
         let chosen = Prefs {
-            theme: Theme::Light,
+            theme: Theme::Custom,
+            custom_bg: Rgb::hex(0x0A1B2C),
+            custom_ink: Rgb::hex(0xF0E0D0),
             font_px: 23,
             width: 1012,
             contents: false,
@@ -445,6 +494,10 @@ mod tests {
             ("garbage", b"\xff\xfe not json at all".as_slice()),
             ("empty", b"".as_slice()),
             ("wrong shape", b"[1,2,3]".as_slice()),
+            (
+                "wrong shape with values",
+                br##"["light","#000000","#ffffff",30]"##.as_slice(),
+            ),
             ("truncated", b"{\"theme\":\"li".as_slice()),
         ] {
             let dir = scratch(&format!("corrupt-{}", name.replace(' ', "-")));
@@ -524,11 +577,17 @@ mod tests {
         )
         .unwrap();
         let prefs = Store::new(dir.clone()).prefs();
-        assert_eq!((prefs.font_px, prefs.line_height, prefs.para_gap), (19, 172, 105));
+        assert_eq!(
+            (prefs.font_px, prefs.line_height, prefs.para_gap),
+            (19, 172, 105)
+        );
         assert_eq!(prefs.pages, Pages::Auto);
         std::fs::write(dir.join(PREFS_FILE), br#"{"theme":"light"}"#).unwrap();
         let fresh = Store::new(dir).prefs();
-        assert_eq!((fresh.font_px, fresh.line_height, fresh.para_gap), (18, 160, 60));
+        assert_eq!(
+            (fresh.font_px, fresh.line_height, fresh.para_gap),
+            (18, 160, 60)
+        );
     }
 
     #[test]
@@ -736,5 +795,156 @@ mod tests {
         assert_eq!(Keep::Year.cutoff_ms(now), Some(35 * DAY_MS));
         assert_eq!(Keep::Forever.cutoff_ms(now), None);
         assert_eq!(Keep::Year.cutoff_ms(DAY_MS), Some(0));
+    }
+    #[test]
+    fn a_file_from_before_sepia_and_custom_keeps_its_theme_and_gets_the_default_colours() {
+        let dir = scratch("theme-old");
+        std::fs::write(
+            dir.join(PREFS_FILE),
+            br#"{"theme":"light","fontPx":21,"pages":"auto","matchCase":true,"keepSnapshots":"days30"}"#,
+        )
+        .unwrap();
+        let prefs = Store::new(dir).prefs();
+        assert_eq!(
+            prefs,
+            Prefs {
+                theme: Theme::Light,
+                font_px: 21,
+                pages: Pages::Auto,
+                match_case: true,
+                keep_snapshots: Keep::Days30,
+                ..Prefs::default()
+            }
+        );
+        assert_eq!(
+            (prefs.custom_bg, prefs.custom_ink),
+            (DEFAULT_CUSTOM_BG, DEFAULT_CUSTOM_INK)
+        );
+    }
+
+    #[test]
+    fn every_theme_reads_back_and_an_unknown_one_is_dark_with_the_rest_kept() {
+        for (at, (text, theme)) in [
+            ("\"dark\"", Theme::Dark),
+            ("\"light\"", Theme::Light),
+            ("\"sepia\"", Theme::Sepia),
+            ("\"custom\"", Theme::Custom),
+            ("\"Sepia\"", Theme::Dark),
+            ("\"system\"", Theme::Dark),
+            ("\"high-contrast\"", Theme::Dark),
+            ("3", Theme::Dark),
+            ("null", Theme::Dark),
+            ("{\"custom\":1}", Theme::Dark),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = scratch(&format!("theme-{at}"));
+            std::fs::write(
+                dir.join(PREFS_FILE),
+                format!("{{\"theme\":{text},\"fontPx\":24,\"customBg\":\"#112233\",\"customInk\":\"#ddeeff\"}}"),
+            )
+            .unwrap();
+            let prefs = Store::new(dir).prefs();
+            assert_eq!(prefs.theme, theme, "{text}");
+            assert_eq!(prefs.font_px, 24, "{text}");
+            assert_eq!(
+                (prefs.custom_bg, prefs.custom_ink),
+                (Rgb::hex(0x112233), Rgb::hex(0xDDEEFF)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_strange_custom_colour_falls_back_alone() {
+        for (at, text) in [
+            "\"red\"",
+            "\"#12345\"",
+            "\"#1234567\"",
+            "\"112233\"",
+            "17",
+            "null",
+            "\"#12345g\"",
+            "\"</style>\"",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = scratch(&format!("custom-bad-{at}"));
+            std::fs::write(
+                dir.join(PREFS_FILE),
+                format!("{{\"theme\":\"custom\",\"customBg\":{text},\"customInk\":\"#FAFAFA\"}}"),
+            )
+            .unwrap();
+            let prefs = Store::new(dir).prefs();
+            assert_eq!(prefs.theme, Theme::Custom, "{text}");
+            assert_eq!(prefs.custom_bg, DEFAULT_CUSTOM_BG, "{text}");
+            assert_eq!(prefs.custom_ink, Rgb::hex(0xFAFAFA), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_file_cut_off_inside_the_custom_colours_keeps_every_point() {
+        for (at, bytes) in [
+            br##"{"theme":"custom","customBg":"#1122"##.as_slice(),
+            br##"{"theme":"sepia","fontPx":22,"customInk":"#ab"##.as_slice(),
+            br##"{"theme":"custom","customBg":"#112233","customInk""##.as_slice(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = scratch(&format!("custom-cut-{at}"));
+            std::fs::write(dir.join(PREFS_FILE), bytes).unwrap();
+            assert_eq!(
+                Store::new(dir).prefs(),
+                Prefs {
+                    keep_snapshots: Keep::Forever,
+                    ..Prefs::default()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn the_custom_colours_are_written_as_their_own_fields_beside_the_theme() {
+        let dir = scratch("custom-written");
+        let chosen = Prefs {
+            theme: Theme::Sepia,
+            custom_bg: Rgb::hex(0x0A1B2C),
+            custom_ink: Rgb::hex(0xF0E0D0),
+            ..Prefs::default()
+        };
+        Store::new(dir.clone()).set_prefs(&chosen).unwrap();
+        let text = std::fs::read_to_string(dir.join(PREFS_FILE)).unwrap();
+        for field in [
+            "\"theme\":\"sepia\"",
+            "\"customBg\":\"#0a1b2c\"",
+            "\"customInk\":\"#f0e0d0\"",
+        ] {
+            assert!(text.contains(field), "{field} in {text}");
+        }
+        assert_eq!(Store::new(dir).prefs(), chosen);
+    }
+
+    #[test]
+    fn the_window_background_and_custom_palette_follow_the_theme() {
+        let custom = Prefs {
+            theme: Theme::Custom,
+            custom_bg: Rgb::hex(0x203040),
+            custom_ink: Rgb::hex(0xF0F0E0),
+            ..Prefs::default()
+        };
+        assert_eq!(custom.background(), Rgb::hex(0x203040));
+        assert_eq!(custom.custom_palette().unwrap().bg, Rgb::hex(0x203040));
+        for (theme, background) in [
+            (Theme::Dark, 0x14161B),
+            (Theme::Light, 0xF4F5F3),
+            (Theme::Sepia, 0xF4ECD8),
+        ] {
+            let prefs = Prefs { theme, ..custom };
+            assert_eq!(prefs.background(), Rgb::hex(background));
+            assert_eq!(prefs.custom_palette(), None);
+        }
     }
 }

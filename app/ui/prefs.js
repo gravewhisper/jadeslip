@@ -1,4 +1,5 @@
-import { prefsGet, prefsSet } from './ipc.js';
+import { customLook, prefsGet, prefsSet } from './ipc.js';
+import { THEMES, nextTheme } from './theme-model.js';
 
 export const FONT_RANGE = { min: 14, max: 28 };
 const element = (id) => document.getElementById(id);
@@ -60,21 +61,51 @@ function buildLayout() {
   for (const [value, face] of Object.entries(FONTS)) fonts.append(new Option(face.label, value));
 }
 
-export function createPrefs({ keepPlace, pages, showToast, onContents, paintContents, onSpelling, onComfortOpen, onMatchCase }) {
+export function createPrefs({ keepPlace, pages, showToast, onContents, paintContents, onSpelling, onComfortOpen, onMatchCase, onCustomColours }) {
   const app = document.querySelector('.app');
   const sheet = document.querySelector('.sheet');
   const pop = element('comfort');
   const toggle = element('toggle-comfort');
   const contents = element('toggle-contents');
-  let prefs = { theme: 'dark', fontPx: PRESETS.comfortable.fontPx, contents: true, spelling: true, pages: 'scroll', matchCase: false, shelfView: 'grid', shelfSort: 'opened', shelfRecent: true, keepSnapshots: 'forever', ...LAYOUT_START };
+  let prefs = { theme: 'dark', customBg: '#1b2430', customInk: '#e3dcc8', fontPx: PRESETS.comfortable.fontPx, contents: true, spelling: true, pages: 'scroll', matchCase: false, shelfView: 'grid', shelfSort: 'opened', shelfRecent: true, keepSnapshots: 'forever', ...LAYOUT_START };
   const listeners = new Set();
+  let look = null;
+  let asked = 0;
+  let painted = [];
 
   buildLayout();
 
+  function wear(theme, palette, bookInk) {
+    for (const name of painted) document.body.style.removeProperty(name);
+    painted = palette ? Object.keys(palette).map((name) => `--${name}`) : [];
+    if (palette) for (const [name, value] of Object.entries(palette)) document.body.style.setProperty(`--${name}`, value);
+    for (const entry of THEMES) app.classList.toggle(entry.value, entry.value === theme);
+    element('book-host').classList.toggle('theme-ink', bookInk);
+  }
+
+  function paintTheme() {
+    if (prefs.theme !== 'custom') {
+      asked += 1;
+      wear(prefs.theme, null, prefs.theme === 'dark');
+      return;
+    }
+    const key = `${prefs.customBg} ${prefs.customInk}`;
+    if (look?.key === key) {
+      wear('custom', look.palette, look.bookInk);
+      return;
+    }
+    asked += 1;
+    const ask = asked;
+    customLook(prefs.customBg, prefs.customInk).then((reply) => {
+      if (ask !== asked) return;
+      look = { ...reply, key };
+      keepPlace(() => wear('custom', look.palette, look.bookInk));
+      for (const listener of listeners) listener(prefs);
+    }, (failure) => showToast(`The custom theme could not be shown. ${failure}`));
+  }
+
   function paint() {
-    app.classList.toggle('dark', prefs.theme === 'dark');
-    app.classList.toggle('light', prefs.theme === 'light');
-    element('book-host').classList.toggle('theme-ink', prefs.theme === 'dark');
+    paintTheme();
     app.style.setProperty('--reader-font', `${prefs.fontPx}px`);
     document.documentElement.style.fontSize = `${prefs.fontPx}px`;
     for (const control of LAYOUT) {
@@ -92,6 +123,8 @@ export function createPrefs({ keepPlace, pages, showToast, onContents, paintCont
     element('font-now').textContent = `${prefs.fontPx}px`;
     element('font-smaller').disabled = prefs.fontPx <= FONT_RANGE.min;
     element('font-larger').disabled = prefs.fontPx >= FONT_RANGE.max;
+    for (const theme of THEMES) element(`comfort-theme-${theme.value}`).classList.toggle('on', prefs.theme === theme.value);
+    element('comfort-custom-edit').hidden = prefs.theme !== 'custom';
     element('search-case').classList.toggle('on', prefs.matchCase);
     element('search-case').setAttribute('aria-pressed', String(prefs.matchCase));
     for (const [name, values] of Object.entries(PRESETS)) element(`preset-${name}`).classList.toggle('on', isPreset(prefs, values));
@@ -165,6 +198,11 @@ export function createPrefs({ keepPlace, pages, showToast, onContents, paintCont
   });
   for (const [name, values] of Object.entries(PRESETS)) element(`preset-${name}`).addEventListener('click', () => change(values));
   for (const tab of TABS) element(`comfort-tab-${tab}`).addEventListener('click', () => showTab(tab));
+  for (const theme of THEMES) element(`comfort-theme-${theme.value}`).addEventListener('click', () => change({ theme: theme.value }));
+  element('comfort-custom-edit').addEventListener('click', () => {
+    setComfort(false);
+    onCustomColours();
+  });
 
   return {
     async load() {
@@ -174,13 +212,16 @@ export function createPrefs({ keepPlace, pages, showToast, onContents, paintCont
     current: () => prefs,
     change,
     subscribe: (listener) => listeners.add(listener),
-    switchTheme: () => change({ theme: prefs.theme === 'dark' ? 'light' : 'dark' }),
+    switchTheme: () => change({ theme: nextTheme(prefs.theme).value }),
+    setTheme: (theme) => change({ theme }),
+    look: () => (prefs.theme === 'custom' && look?.key === `${prefs.customBg} ${prefs.customInk}` ? look : null),
     shelfPrefs: () => ({ shelfView: prefs.shelfView, shelfSort: prefs.shelfSort, shelfRecent: prefs.shelfRecent }),
     setShelfPrefs: (patch) => {
       prefs = { ...prefs, ...patch };
       save();
     },
-    themeLabel: () => (prefs.theme === 'dark' ? 'Light theme' : 'Dark theme'),
+    themeLabel: () => `Switch to ${nextTheme(prefs.theme).label} theme`,
+    themeIcon: () => nextTheme(prefs.theme).icon,
     spellingOn: () => prefs.spelling,
     setSpelling,
     toggleSpelling: () => setSpelling(!prefs.spelling),

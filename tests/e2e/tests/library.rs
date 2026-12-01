@@ -2031,8 +2031,19 @@ fn time_a_shelf_of_sixty_books() {
     app.js(COVERS_SHOWN);
     let shots = scratch_dir().join("shelf-shots");
     fs::create_dir_all(&shots).unwrap();
-    for theme in ["dark", "light"] {
+    for theme in ["dark", "light", "sepia", "custom"] {
         let path = shots.join(format!("shelf-{theme}.png"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.js(&format!(
+            "document.querySelector('.app').classList.contains('{theme}')"
+        )) != json!(true)
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the shelf button never reached {theme}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         app.snapshot_png(&path);
         println!("screenshot {}", path.display());
         app.js("document.getElementById('shelf-theme').click()");

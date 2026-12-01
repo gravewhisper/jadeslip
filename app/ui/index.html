@@ -259,7 +259,13 @@
 <div class="prefsbody" id="prefs-body">
 <section class="prefssec" id="prefs-section-general" role="tabpanel" aria-labelledby="prefs-nav-general">
 <h3>General</h3>
-<div class="prefsrow"><div class="prefsname">Theme</div><div class="seg" role="group" aria-label="Theme"><button id="prefs-theme-dark">Dark</button><button id="prefs-theme-light">Light</button></div></div>
+<div class="prefsrow"><div class="prefsname">Theme</div><div class="seg" role="group" aria-label="Theme"><button id="prefs-theme-dark">Dark</button><button id="prefs-theme-light">Light</button><button id="prefs-theme-sepia">Sepia</button><button id="prefs-theme-custom">Custom</button></div></div>
+<div class="customset" id="prefs-custom" hidden>
+<div class="prefsrow"><label class="prefsname" for="prefs-custom-bg-hex">Background</label><div class="colourpick"><input type="color" id="prefs-custom-bg" aria-label="Pick the background colour"><input class="field hex" id="prefs-custom-bg-hex" spellcheck="false" autocomplete="off" maxlength="7"></div></div>
+<div class="prefsrow"><label class="prefsname" for="prefs-custom-ink-hex">Text</label><div class="colourpick"><input type="color" id="prefs-custom-ink" aria-label="Pick the text colour"><input class="field hex" id="prefs-custom-ink-hex" spellcheck="false" autocomplete="off" maxlength="7"></div></div>
+<div class="custompreview" id="prefs-custom-preview"><span class="ratio" id="prefs-custom-ratio"></span><p>Reading text looks like this. Pick the background and text colours that are easiest on your eyes. Menus and buttons stay readable whatever you pick.</p></div>
+<div class="customwarn" id="prefs-custom-warn" hidden><span id="prefs-custom-warn-text" role="status"></span><button class="btn line small" id="prefs-custom-adjust">Adjust text colour</button></div>
+</div>
 <div class="prefsrow"><div><div class="prefsname">Page view</div><p class="prefshint">Auto shows one or two pages to fit the window.</p></div><div class="seg" role="group" aria-label="Page view"><button id="prefs-pages-scroll">Scroll</button><button id="prefs-pages-auto">Auto</button></div></div>
 </section>
 <section class="prefssec" id="prefs-section-reading" role="tabpanel" aria-labelledby="prefs-nav-reading" hidden>
@@ -342,6 +348,7 @@
 <div class="pop" id="comfort" hidden>
 <div class="seg tabs" role="tablist" aria-label="Reading settings"><button class="on" id="comfort-tab-text" role="tab" aria-selected="true">Text</button><button id="comfort-tab-layout" role="tab" aria-selected="false">Layout</button><button id="comfort-tab-spelling" role="tab" aria-selected="false" hidden>Spelling</button></div>
 <div class="poptab" id="comfort-text" role="tabpanel" aria-labelledby="comfort-tab-text">
+<div><div class="poplabel">Theme</div><div class="seg" role="group" aria-label="Theme"><button id="comfort-theme-dark">Dark</button><button id="comfort-theme-light">Light</button><button id="comfort-theme-sepia">Sepia</button><button id="comfort-theme-custom">Custom</button></div><button class="btn line small customedit" id="comfort-custom-edit" hidden>Custom colours</button></div>
 <div><div class="poplabel">Spacing</div><div class="seg" role="group" aria-label="Spacing presets"><button id="preset-compact">Compact</button><button id="preset-comfortable">Comfortable</button></div></div>
 <div><div class="poplabel">Text size</div><div class="seg"><button id="font-smaller" aria-label="Smaller text">A−</button><button class="value" id="font-now" disabled></button><button id="font-larger" aria-label="Larger text">A+</button></div></div>
 <div><label class="poplabel" for="layout-font">Reading font</label><select class="field" id="layout-font"></select></div>

@@ -34,6 +34,7 @@ export const prefsGet = () => invoke('prefs_get');
 export const prefsSet = (prefs) => invoke('prefs_set', { prefs });
 export const paceGet = () => invoke('pace_get');
 export const paceSet = (pace) => invoke('pace_set', { pace });
+export const customLook = (bg, ink) => invoke('custom_look', { bg, ink });
 export const searchesGet = () => invoke('searches_get');
 export const searchesSet = (memory) => invoke('searches_set', { memory });
 export const savePlace = (ix, point, writing = false) => invoke('save_place', { ix, point, writing });

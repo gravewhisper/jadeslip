@@ -1,3 +1,4 @@
+use jadeslip_core::{MIN_TEXT_CONTRAST, Rgb, contrast};
 use jadeslip_e2e::{
     App, KEY_ENTER, KEY_ESCAPE, MASK_CTRL, MASK_SHIFT, generated_book, scratch_dir,
 };
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 const KEY_E: u32 = 0x65;
 const KEY_COMMA: u32 = 0x2c;
 const KEY_A_UPPER: u32 = 0x41;
+const KEY_A: u32 = 0x61;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const BOOK: &str = "toc-nav-only";
 
@@ -35,9 +37,24 @@ const INSTALL: &str = r"(()=>{
     shelf: !element('library').hidden,
     mode: element('mode-edit').classList.contains('on') ? 'edit' : 'read',
     text: element('book-host').shadowRoot?.querySelector('.ss-body')?.textContent ?? '',
-    theme: document.querySelector('.app').classList.contains('light') ? 'light' : 'dark',
+    theme: ['dark', 'light', 'sepia', 'custom'].find((name) => document.querySelector('.app').classList.contains(name)) ?? '',
     paged: document.querySelector('.app').classList.contains('paged'),
     themeLight: on('prefs-theme-light'),
+    themeOn: ['dark', 'light', 'sepia', 'custom'].filter((name) => on(`prefs-theme-${name}`)),
+    comfortThemeOn: ['dark', 'light', 'sepia', 'custom'].filter((name) => on(`comfort-theme-${name}`)),
+    custom: {
+      shown: shown(element('prefs-custom')),
+      bg: element('prefs-custom-bg-hex').value,
+      ink: element('prefs-custom-ink-hex').value,
+      ratio: text('prefs-custom-ratio'),
+      warn: element('prefs-custom-warn').hidden ? '' : text('prefs-custom-warn-text'),
+      edit: shown(element('comfort-custom-edit')),
+      preview: getComputedStyle(element('prefs-custom-preview').querySelector('p')).color,
+    },
+    vars: Object.fromEntries(['bg', 'ink', 'read', 'muted', 'accent'].map((name) => [name, getComputedStyle(document.querySelector('.app')).getPropertyValue(`--${name}`).trim()])),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    bookInk: element('book-host').classList.contains('theme-ink'),
+    shelfTheme: element('shelf-theme').getAttribute('aria-label'),
     pagesAuto: on('prefs-pages-auto'),
     keep: ['days7', 'days30', 'days90', 'year', 'forever'].filter((value) => on(`prefs-keep-${value}`)),
     dataDir: text('prefs-data-dir'),
@@ -768,6 +785,202 @@ fn deleting_the_original_backup_asks_then_revert_has_no_backup() {
         &mut app,
         "This book has no original backup. The next edit makes one from the file as it is now.",
     );
+    app.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn type_colour(app: &mut App, id: &str, text: &str) {
+    click_id(app, id);
+    wait_until(app, &format!("{id} focused"), |app| {
+        state(app)["focus"] == json!(id)
+    });
+    app.key_with(KEY_A, MASK_CTRL);
+    app.type_text(text);
+    app.key(KEY_ENTER);
+}
+
+fn wait_theme(app: &mut App, theme: &str) -> Value {
+    wait_until(app, &format!("the {theme} theme"), |app| {
+        state(app)["theme"] == json!(theme)
+    });
+    state(app)
+}
+
+fn colour(value: &Value) -> Rgb {
+    Rgb::parse(value.as_str().unwrap()).unwrap_or_else(|| panic!("{value} is not a colour"))
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
+fn sepia_and_custom_apply_from_preferences_and_aa_and_the_colours_survive_a_switch_and_a_launch() {
+    let dir = dir_for("custom");
+    let book = writable_copy(&generated_book(BOOK), &dir.join("book.epub"));
+    let data = dir.join("data");
+    let mut app = launch(&book, &data, 0);
+    open_from_menu(&mut app);
+    wait_open(&mut app, "the reader menu");
+
+    click_id(&mut app, "prefs-theme-sepia");
+    let sepia = wait_theme(&mut app, "sepia");
+    assert_eq!(sepia["bodyBg"], json!("rgb(244, 236, 216)"), "{sepia}");
+    assert_eq!(sepia["themeOn"], json!(["sepia"]));
+    assert_eq!(sepia["custom"]["shown"], json!(false));
+    assert_eq!(sepia["bookInk"], json!(false));
+    wait_saved(&mut app, &data, "theme", "sepia");
+
+    click_id(&mut app, "prefs-theme-custom");
+    wait_theme(&mut app, "custom");
+    wait_until(&mut app, "the colour fields", |app| {
+        state(app)["custom"]["shown"] == json!(true)
+    });
+    type_colour(&mut app, "prefs-custom-bg-hex", "#2A1F3D");
+    wait_saved(&mut app, &data, "customBg", "#2a1f3d");
+    type_colour(&mut app, "prefs-custom-ink-hex", "f2e9d8");
+    wait_saved(&mut app, &data, "customInk", "#f2e9d8");
+    wait_until(&mut app, "the readable pair", |app| {
+        let shown = state(app);
+        shown["bodyBg"] == json!("rgb(42, 31, 61)") && shown["vars"]["read"] == json!("#f2e9d8")
+    });
+    let readable = state(&mut app);
+    assert_eq!(readable["custom"]["warn"], json!(""), "{readable}");
+    assert_eq!(readable["vars"]["ink"], json!("#f2e9d8"), "{readable}");
+    assert!(
+        readable["custom"]["ratio"]
+            .as_str()
+            .unwrap()
+            .ends_with(":1")
+    );
+
+    type_colour(&mut app, "prefs-custom-ink-hex", "#3a3040");
+    wait_saved(&mut app, &data, "customInk", "#3a3040");
+    wait_until(&mut app, "the warning", |app| {
+        !state(app)["custom"]["warn"].as_str().unwrap().is_empty()
+    });
+    let low = state(&mut app);
+    let ratio = contrast(Rgb::hex(0x2A1F3D), Rgb::hex(0x3A3040));
+    let shown_ratio = format!("{:.1}:1", (ratio * 10.0).floor() / 10.0);
+    assert_eq!(
+        low["custom"]["warn"],
+        json!(format!(
+            "Text is hard to read on this background ({shown_ratio}; aim for 4.5:1)"
+        )),
+        "{low}"
+    );
+    assert_eq!(low["custom"]["ratio"], json!(shown_ratio));
+    assert_eq!(
+        low["vars"]["read"],
+        json!("#3a3040"),
+        "the reading text keeps the pick"
+    );
+    assert_eq!(
+        low["custom"]["preview"],
+        json!("rgb(58, 48, 64)"),
+        "the preview shows the reading text as picked"
+    );
+    let chrome = colour(&low["vars"]["ink"]);
+    assert_ne!(chrome, Rgb::hex(0x3A3040), "{low}");
+    assert!(
+        contrast(chrome, Rgb::hex(0x2A1F3D)) >= MIN_TEXT_CONTRAST,
+        "{low}"
+    );
+    assert_eq!(
+        saved_prefs(&data)["customInk"],
+        json!("#3a3040"),
+        "nothing changes the pick by itself"
+    );
+
+    click_id(&mut app, "prefs-custom-adjust");
+    wait_until(&mut app, "the adjusted ink", |_| {
+        saved_prefs(&data)["customInk"] != json!("#3a3040")
+    });
+    let adjusted = saved_prefs(&data)["customInk"].clone();
+    assert!(
+        contrast(colour(&adjusted), Rgb::hex(0x2A1F3D)) >= MIN_TEXT_CONTRAST,
+        "{adjusted}"
+    );
+    wait_until(&mut app, "the warning to go", |app| {
+        state(app)["custom"]["warn"] == json!("")
+    });
+    let fixed = state(&mut app);
+    assert_eq!(fixed["vars"]["read"], adjusted, "{fixed}");
+    assert_eq!(fixed["custom"]["ink"], adjusted, "{fixed}");
+    escape_closes(&mut app, "the reader menu");
+
+    click_id(&mut app, "toggle-comfort");
+    wait_until(&mut app, "the Aa panel", |app| {
+        state(app)["comfort"] == json!(true)
+    });
+    assert_eq!(state(&mut app)["comfortThemeOn"], json!(["custom"]));
+    assert_eq!(state(&mut app)["custom"]["edit"], json!(true));
+    click_id(&mut app, "comfort-theme-light");
+    let light = wait_theme(&mut app, "light");
+    assert_eq!(light["comfortThemeOn"], json!(["light"]));
+    assert_eq!(light["custom"]["edit"], json!(false));
+    assert_eq!(light["vars"]["read"], json!(""), "{light}");
+    assert_eq!(light["bodyBg"], json!("rgb(244, 245, 243)"));
+    wait_saved(&mut app, &data, "theme", "light");
+    let saved = saved_prefs(&data);
+    assert_eq!(saved["customBg"], json!("#2a1f3d"), "{saved}");
+    assert_eq!(saved["customInk"], adjusted, "{saved}");
+    click_id(&mut app, "comfort-theme-dark");
+    wait_theme(&mut app, "dark");
+    click_id(&mut app, "comfort-theme-custom");
+    let back = wait_theme(&mut app, "custom");
+    wait_until(&mut app, "the custom colours again", |app| {
+        state(app)["bodyBg"] == json!("rgb(42, 31, 61)")
+    });
+    assert_eq!(state(&mut app)["vars"]["read"], adjusted, "{back}");
+    click_id(&mut app, "comfort-custom-edit");
+    wait_open(&mut app, "Custom colours in Aa");
+    let editing = state(&mut app);
+    assert_eq!(editing["section"], json!("general"), "{editing}");
+    assert_eq!(editing["custom"]["shown"], json!(true), "{editing}");
+    escape_closes(&mut app, "Custom colours in Aa");
+    wait_saved(&mut app, &data, "theme", "custom");
+    app.close();
+
+    let mut again = launch(&book, &data, 0);
+    let shown = state(&mut again);
+    assert_eq!(shown["theme"], json!("custom"), "{shown}");
+    assert_eq!(shown["bodyBg"], json!("rgb(42, 31, 61)"), "{shown}");
+    assert_eq!(shown["vars"]["read"], adjusted, "{shown}");
+    assert_eq!(shown["themeOn"], json!(["custom"]));
+    again.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
+fn the_palette_picks_each_theme_and_the_shelf_button_cycles_through_all_four() {
+    let dir = dir_for("theme-cycle");
+    let book = writable_copy(&generated_book(BOOK), &dir.join("book.epub"));
+    let data = dir.join("data");
+    let mut app = launch(&book, &data, 0);
+    for theme in ["sepia", "custom", "light", "dark"] {
+        let label = format!("{}{} theme", theme[..1].to_uppercase(), &theme[1..]);
+        palette_run(&mut app, &label);
+        wait_theme(&mut app, theme);
+        wait_saved(&mut app, &data, "theme", theme);
+    }
+    click_id(&mut app, "go-library");
+    wait_until(&mut app, "the shelf", |app| {
+        state(app)["shelf"] == json!(true)
+    });
+    for (now, next) in [
+        ("dark", "Light"),
+        ("light", "Sepia"),
+        ("sepia", "Custom"),
+        ("custom", "Dark"),
+    ] {
+        let shown = wait_theme(&mut app, now);
+        assert_eq!(
+            shown["shelfTheme"],
+            json!(format!("Switch to {next} theme")),
+            "{shown}"
+        );
+        click_id(&mut app, "shelf-theme");
+        wait_theme(&mut app, &next.to_lowercase());
+    }
     app.close();
     let _ = fs::remove_dir_all(&dir);
 }

@@ -15,13 +15,9 @@ mod storage;
 
 use schemes::{BOOK_SCHEME, UI_SCHEME, UI_URL};
 use session::Session;
-use jadeslip_core::Theme;
 use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
 use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
-
-const DARK_BACKGROUND: Color = Color(20, 22, 27, 255);
-const LIGHT_BACKGROUND: Color = Color(244, 245, 243, 255);
 
 #[macro_export]
 macro_rules! mark {
@@ -57,17 +53,15 @@ fn main() {
     storage::sweep_later(session.clone());
     let book_session = session.clone();
     let theme_session = session.clone();
-    let window_background = match session.saved.prefs().theme {
-        Theme::Dark => DARK_BACKGROUND,
-        Theme::Light => LIGHT_BACKGROUND,
-    };
+    let [red, green, blue] = session.saved.prefs().background().0;
+    let window_background = Color(red, green, blue, 255);
     mark!("before_builder");
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(session)
         .manage(spell::Spelling::default())
         .register_uri_scheme_protocol(UI_SCHEME, move |_context, request| {
-            schemes::ui_response(&request, theme_session.saved.prefs().theme)
+            schemes::ui_response(&request, &theme_session.saved.prefs())
         })
         .register_asynchronous_uri_scheme_protocol(
             BOOK_SCHEME,
@@ -124,6 +118,7 @@ fn main() {
         commands::headings_cancel,
         commands::prefs_get,
         commands::prefs_set,
+        commands::custom_look,
         commands::searches_get,
         commands::searches_set,
         commands::pace_get,
@@ -208,6 +203,7 @@ fn main() {
         commands::headings_cancel,
         commands::prefs_get,
         commands::prefs_set,
+        commands::custom_look,
         commands::searches_get,
         commands::searches_set,
         commands::pace_get,

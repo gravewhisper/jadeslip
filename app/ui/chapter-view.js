@@ -13,7 +13,7 @@ const BASE_CSS = `
     height: auto !important; max-height: none !important; overflow: visible !important;
   }
   :host(.theme-ink) .ss-book, :host(.theme-ink) .ss-book * {
-    color: var(--ink) !important; background-color: transparent !important;
+    color: var(--read, var(--ink)) !important; background-color: transparent !important;
   }
   :host(.theme-ink) .ss-book a { color: var(--accent) !important; }
 }

@@ -11,9 +11,12 @@
 @font-face{font-family:'IBM Plex Mono';font-weight:500;font-style:normal;font-display:swap;src:url(fonts/ibm-plex-mono-latin-500-normal.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 .dark{--bg:#14161B;--panel:#1A1D23;--raise:#23272F;--line:#2E333C;--ink:#E8E6E1;--muted:#A0A6B1;--faint:#7A818C;--accent:#8FD3B6;--on:#0E1F18;--tint:#20342C;--mark:#6B5A1E;--warn:#F2B66D;--edge:#646C78;--on-edge:#4C8C74;--pop:#1F232A;--chip:#2F343D;--shadow:rgba(0,0,0,.5);--scrim:rgba(0,0,0,.72)}
 .light{--bg:#F4F5F3;--panel:#FBFBFA;--raise:#E9EBE7;--line:#D5D8D2;--ink:#1B1D22;--muted:#565C66;--faint:#7C828B;--accent:#0B6B52;--on:#FFFFFF;--tint:#DCEEE6;--mark:#F6E08A;--warn:#8F4F00;--edge:#878D84;--on-edge:#3E8A70;--pop:#FFFFFF;--chip:#FFFFFF;--shadow:rgba(20,22,27,.18);--scrim:rgba(20,22,27,.52)}
+.sepia{--bg:#F4ECD8;--panel:#FAF3E1;--raise:#E6DCC5;--line:#D6CBB3;--ink:#3B2E20;--muted:#625443;--faint:#6A5C4B;--accent:#0A6A4D;--on:#FFFFFF;--tint:#DDE5CC;--mark:#EFD27A;--warn:#8A4C00;--edge:#8E806C;--on-edge:#3F876B;--pop:#FCF7EA;--chip:#FFFBF0;--shadow:rgba(59,46,32,.2);--scrim:rgba(40,30,20,.5)}
 html,body{height:100%}
 body{margin:0;background:#14161B}
 body:has(.light){background:#F4F5F3}
+body:has(.sepia){background:#F4ECD8}
+body:has(.custom){background:var(--bg)}
 .app{--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s6:24px;--s8:32px;--fs-caption:12px;--fs-secondary:13px;--fs-control:14px;--fs-dialog:16px;--fs-section:20px;--fs-display:28px;--h-control:36px;--h-compact:30px;--h-primary:40px;--r-control:8px;--r-popover:12px;--r-dialog:14px;height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:var(--fs-control);position:relative;overflow:hidden}
 .app *{box-sizing:border-box}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:var(--r-control)}
@@ -48,7 +51,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .count{padding:var(--s2) 0 var(--s3);color:var(--muted);font-size:var(--fs-caption);min-height:var(--s8)}
 .page{flex:1;min-width:0;overflow:auto;contain:layout paint}
 .sheet{width:100%;max-width:calc(var(--measure,636px) + var(--margin-left,32px) + var(--margin-right,32px));margin:0 auto;padding:var(--margin-top,44px) var(--margin-right,32px) var(--margin-bottom,72px) var(--margin-left,32px)}
-.prose{font-family:var(--reading-font,'Literata',Georgia,serif);font-size:var(--reader-font,18px);line-height:var(--line-height,1.6)}
+.prose{font-family:var(--reading-font,'Literata',Georgia,serif);font-size:var(--reader-font,18px);line-height:var(--line-height,1.6);color:var(--read,var(--ink))}
 .notice{margin:0 0 var(--s6);padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--r-control);color:var(--muted);font-size:var(--fs-secondary)}
 .notice.error{color:var(--warn);border-color:var(--warn);font-size:var(--fs-control);line-height:1.5}
 .foot{flex:none;position:relative;z-index:3}
@@ -480,6 +483,16 @@ kbd{font-family:inherit;padding:1px 6px;border-radius:4px;background:var(--raise
 .prefsname{font-weight:500}
 .prefssec>.prefshint,.prefssec>.prefspath,.prefssec>.btn{margin-left:var(--s4);margin-right:var(--s4)}
 .prefshint{font-size:var(--fs-secondary);color:var(--muted);line-height:1.5}
+.customset{display:flex;flex-direction:column;gap:var(--s2)}
+.colourpick{display:flex;align-items:center;gap:var(--s2)}
+.colourpick input[type=color]{width:var(--h-control);height:var(--h-control);flex:none;padding:2px;border:1px solid var(--edge);border-radius:var(--r-control);background:var(--raise);cursor:pointer}
+.colourpick .field{width:104px;flex:none;background:var(--raise);font-family:'IBM Plex Mono',monospace}
+.custompreview{position:relative;margin:0 var(--s4);padding:var(--s3) var(--s4);border:1px solid var(--edge);border-radius:var(--r-popover);background:var(--bg);color:var(--read,var(--ink));font-family:var(--reading-font,'Literata',Georgia,serif);font-size:var(--fs-dialog);line-height:1.6}
+.dialog .custompreview p{margin:var(--s3) 0 0;color:inherit;line-height:inherit}
+.custompreview .ratio{position:absolute;top:var(--s2);right:var(--s3);font-family:'IBM Plex Sans',system-ui,sans-serif;font-size:var(--fs-caption);color:var(--muted)}
+.customwarn{display:flex;align-items:center;justify-content:space-between;gap:var(--s3);margin:0 var(--s4);padding:var(--s2) var(--s3);border:1px solid var(--warn);border-radius:var(--r-popover);background:var(--bg);font-size:var(--fs-secondary)}
+.customwarn .btn{flex:none}
+.customedit{margin-top:var(--s2)}
 .dialog .prefshint{color:var(--muted)}
 .prefspath{margin-top:var(--s1);font-family:'IBM Plex Mono',monospace;font-size:var(--fs-secondary);color:var(--muted);overflow-wrap:anywhere;min-height:1.5em}
 .prefsnum{font-variant-numeric:tabular-nums;font-weight:600}

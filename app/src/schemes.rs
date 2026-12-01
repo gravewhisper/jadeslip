@@ -1,5 +1,5 @@
 use crate::session::Session;
-use jadeslip_core::{Library, Theme, parse_key};
+use jadeslip_core::{Library, Prefs, Theme, parse_key};
 use std::borrow::Cow;
 use tauri::http::{Request, Response, Uri, header};
 
@@ -256,6 +256,11 @@ const UI_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../ui/preferences-model.js"),
     ),
     (
+        "theme-model.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../ui/theme-model.js"),
+    ),
+    (
         "place.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../ui/place.js"),
@@ -314,17 +319,27 @@ fn csp_enabled() -> bool {
 }
 
 const DARK_APP: &str = "class=\"app dark\"";
-const LIGHT_APP: &str = "class=\"app light\"";
+const BODY: &str = "<body>";
 
-fn themed(path: &str, bytes: &'static [u8], theme: Theme) -> Cow<'static, [u8]> {
-    if path != "index.html" || theme == Theme::Dark {
+fn themed(path: &str, bytes: &'static [u8], prefs: &Prefs) -> Cow<'static, [u8]> {
+    let class = match prefs.theme {
+        Theme::Dark => return Cow::Borrowed(bytes),
+        Theme::Light => "light",
+        Theme::Sepia => "sepia",
+        Theme::Custom => "custom",
+    };
+    if path != "index.html" {
         return Cow::Borrowed(bytes);
     }
-    let page = String::from_utf8_lossy(bytes).replacen(DARK_APP, LIGHT_APP, 1);
+    let mut page =
+        String::from_utf8_lossy(bytes).replacen(DARK_APP, &format!("class=\"app {class}\""), 1);
+    if let Some(palette) = prefs.custom_palette() {
+        page = page.replacen(BODY, &format!("<body style=\"{}\">", palette.style()), 1);
+    }
     Cow::Owned(page.into_bytes())
 }
 
-pub fn ui_response(request: &Request<Vec<u8>>, theme: Theme) -> Response<Cow<'static, [u8]>> {
+pub fn ui_response(request: &Request<Vec<u8>>, prefs: &Prefs) -> Response<Cow<'static, [u8]>> {
     let path = request.uri().path().trim_start_matches('/');
     let Some((_, media_type, bytes)) = UI_FILES.iter().find(|(name, ..)| *name == path) else {
         return not_found();
@@ -336,7 +351,7 @@ pub fn ui_response(request: &Request<Vec<u8>>, theme: Theme) -> Response<Cow<'st
         response = response.header(header::CONTENT_SECURITY_POLICY, UI_CSP);
     }
     response
-        .body(themed(path, bytes, theme))
+        .body(themed(path, bytes, prefs))
         .expect("static response headers are valid")
 }
 
@@ -402,31 +417,77 @@ pub fn book_response(
 
 #[cfg(test)]
 mod tests {
-    use super::{DARK_APP, LIGHT_APP, RESOURCE_CSP, UI_CSP, UI_FILES, cover_response, ui_response};
-    use jadeslip_core::{BookKey, Library, LibraryConfig, Theme, key_hex};
+    use super::{RESOURCE_CSP, UI_CSP, UI_FILES, cover_response, ui_response};
+    use jadeslip_core::{BookKey, Library, LibraryConfig, Prefs, Rgb, Theme, derive, key_hex};
     use tauri::http::{Request, Uri};
 
     fn get(url: &str) -> tauri::http::Response<std::borrow::Cow<'static, [u8]>> {
         ui_response(
             &Request::builder().uri(url).body(Vec::new()).unwrap(),
-            Theme::Dark,
+            &Prefs::default(),
         )
     }
 
-    fn page_in(theme: Theme) -> String {
+    fn page_with(prefs: &Prefs) -> String {
         let request = Request::builder()
             .uri("jadeslip://localhost/index.html")
             .body(Vec::new())
             .unwrap();
-        String::from_utf8(ui_response(&request, theme).body().to_vec()).unwrap()
+        String::from_utf8(ui_response(&request, prefs).body().to_vec()).unwrap()
     }
+
+    fn page_in(theme: Theme) -> String {
+        page_with(&Prefs {
+            theme,
+            ..Prefs::default()
+        })
+    }
+
+    const CLASSES: [(Theme, &str); 4] = [
+        (Theme::Dark, "class=\"app dark\""),
+        (Theme::Light, "class=\"app light\""),
+        (Theme::Sepia, "class=\"app sepia\""),
+        (Theme::Custom, "class=\"app custom\""),
+    ];
 
     #[test]
     fn the_saved_theme_is_in_the_page_before_any_script_runs() {
-        assert!(page_in(Theme::Dark).contains(DARK_APP));
-        assert!(!page_in(Theme::Dark).contains(LIGHT_APP));
-        assert!(page_in(Theme::Light).contains(LIGHT_APP));
-        assert!(!page_in(Theme::Light).contains(DARK_APP));
+        for (theme, class) in CLASSES {
+            let page = page_in(theme);
+            for (other, other_class) in CLASSES {
+                assert_eq!(
+                    page.contains(other_class),
+                    other == theme,
+                    "{theme:?} {other_class}"
+                );
+            }
+            assert_eq!(
+                page.contains("<body style="),
+                theme == Theme::Custom,
+                "{theme:?}"
+            );
+            assert_eq!(page.matches(class).count(), 1);
+        }
+    }
+
+    #[test]
+    fn the_custom_colours_are_in_the_page_before_any_script_runs() {
+        let prefs = Prefs {
+            theme: Theme::Custom,
+            custom_bg: Rgb::hex(0x2A1F3D),
+            custom_ink: Rgb::hex(0xF2E9D8),
+            ..Prefs::default()
+        };
+        let page = page_with(&prefs);
+        let palette = derive(Rgb::hex(0x2A1F3D), Rgb::hex(0xF2E9D8));
+        assert!(page.contains(&format!("<body style=\"{}\">", palette.style())));
+        assert!(page.contains("--bg:#2a1f3d;"));
+        assert!(page.contains("--read:#f2e9d8;"));
+        let sepia = page_with(&Prefs {
+            theme: Theme::Sepia,
+            ..prefs
+        });
+        assert!(!sepia.contains("--bg:"));
     }
 
     #[test]
@@ -468,10 +529,7 @@ mod tests {
             assert_eq!(response.headers()["x-content-type-options"], "nosniff");
         }
         for path in ["../Cargo.toml", "fonts/LICENSE-Literata.txt", "", "secret"] {
-            assert_eq!(
-                get(&format!("jadeslip://localhost/{path}")).status(),
-                404
-            );
+            assert_eq!(get(&format!("jadeslip://localhost/{path}")).status(), 404);
         }
     }
 

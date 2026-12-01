@@ -13,6 +13,11 @@ FOCUS = "app/ui/focus.js"
 TEXTMAP = "app/ui/textmap.js"
 VIEW = "app/ui/chapter-view.js"
 PREFS = "crates/core/src/prefs.rs"
+THEME = "crates/core/src/theme.rs"
+PREFS_JS = "app/ui/prefs.js"
+PREFERENCES_JS = "app/ui/preferences.js"
+THEME_MODEL = "app/ui/theme-model.js"
+PREFERENCES = "preferences"
 SESSION = "app/src/session.rs"
 COMMANDS = "app/src/commands.rs"
 PACE = "app/ui/pace.js"
@@ -46,7 +51,6 @@ MUTATIONS = [
     ("the palette loses the caret", MAIN, "if (machine.mode === 'edit' && session) refocusEditor();\n  else returnTo", "if (false) refocusEditor();\n  else returnTo", READER, "quick_jump_in_edit"),
     ("a book can hide its chapter", VIEW, "display: block !important; visibility: visible !important; opacity: 1 !important;", "", READER, "the_book_cannot"),
     ("the shell default beats book CSS", VIEW, ":where(.ss-book p) { margin: 0 0 1.05em; }", ".ss-book p { margin: 0 0 1.05em; }", READER, "the_book_cannot"),
-    ("dark theme keeps book ink", VIEW, "color: var(--ink) !important; background-color: transparent !important;", "", READER, "the_book_cannot"),
     ("the pace learns from idle gaps", PACE, "return rate <= FASTEST_PACE && rate >= paceOf(pace) / SLOWER_THAN_SHARE ? { units, minutes } : null;", "return rate <= FASTEST_PACE ? { units, minutes } : null;", None, None),
     ("the pace learns from jumps", PACE, "return rate <= FASTEST_PACE && rate >= paceOf(pace) / SLOWER_THAN_SHARE ? { units, minutes } : null;", "return rate >= paceOf(pace) / SLOWER_THAN_SHARE ? { units, minutes } : null;", None, None),
     ("the pace learns across chapters", PACE, "if (!last || last.chapter !== seen.chapter) return null;", "if (!last) return null;", None, None),
@@ -62,6 +66,15 @@ MUTATIONS = [
     ("a chinese chapter counts by spaces", WORDS, "} else if (isHan(code) || isKana(code)) {", "} else if (false) {", READER, "a_chinese_chapter"),
     ("a page turn leaves the time left", PLACE, "    held = capture();\n    onPlace(held.point);\n    queueSave();\n    onProgress();", "    held = capture();\n    queueSave();\n    onProgress();", "pages", "the_time_left_follows"),
     ("an absurd saved pace is believed", PREFS, ".and_then(ReadingPace::checked)\n", "\n", "core", "a_damaged_or_absurd_pace"),
+    ("the chrome takes an unreadable pick", THEME, "let ink = adjust_ink(bg, picked);", "let ink = picked;", "core", "theme::"),
+    ("the reading text takes the adjusted ink", THEME, "        read: picked,", "        read: ink,", "core", "theme::"),
+    ("a strange custom colour loses the file", PREFS, "Ok(value.as_str().and_then(Rgb::parse).unwrap_or(fallback))", "value.as_str().and_then(Rgb::parse).ok_or_else(|| serde::de::Error::custom(\"colour\"))", "core", "prefs::"),
+    ("the custom palette never reaches the page", PREFS_JS, "if (palette) for (const [name, value] of Object.entries(palette)) document.body.style.setProperty(`--${name}`, value);", "", PREFERENCES, "sepia_and_custom"),
+    ("Adjust text colour stores nothing", PREFERENCES_JS, "if (look) prefs.change({ customInk: look.adjusted });", "", PREFERENCES, "sepia_and_custom"),
+    ("the focused hex field keeps the old colour after Adjust", PREFERENCES_JS, "if (!typing.has(key)) element(", "if (document.activeElement !== element(`prefs-custom-${name}-hex`)) element(", PREFERENCES, "sepia_and_custom"),
+    ("the book colours follow the old dark-only rule", THEME, "contrast(Rgb::BLACK, bg) < MIN_TEXT_CONTRAST", "bg.luminance() < 0.02", "core", "theme::"),
+    ("the switch skips Sepia and Custom", THEME_MODEL, "% THEMES.length];", "% 2];", None, None),
+    ("dark theme keeps book ink", VIEW, "color: var(--read, var(--ink)) !important; background-color: transparent !important;", "", READER, "the_book_cannot"),
 ]
 
 
@@ -69,7 +82,7 @@ def build():
     return run("CARGO_TARGET_DIR=target/e2e cargo build --release -p jadeslip --features e2e")
 
 
-NODE = ["tests/ui/keys.test.mjs", "tests/ui/toc-model.test.mjs", "tests/ui/pace.test.mjs", "tests/ui/word-count.test.mjs"]
+NODE = ["tests/ui/keys.test.mjs", "tests/ui/toc-model.test.mjs", "tests/ui/pace.test.mjs", "tests/ui/word-count.test.mjs", "tests/ui/theme-model.test.mjs"]
 
 
 def paths(mutation):

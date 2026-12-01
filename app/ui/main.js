@@ -17,6 +17,7 @@ import { createPalette } from './palette.js';
 import { createFocus } from './focus.js';
 import { createPreferences } from './preferences.js';
 import { createPrefs } from './prefs.js';
+import { THEMES } from './theme-model.js';
 import { createPlaces } from './place.js';
 import { createPages } from './pages.js';
 import { pointAt } from './textmap.js';
@@ -858,6 +859,7 @@ const prefs = createPrefs({
   onSpelling: () => spelling.restart(),
   onComfortOpen: () => spelling.showLanguages(),
   onMatchCase: () => search.caseChanged(),
+  onCustomColours: () => preferences.open(document.getElementById('toggle-comfort'), 'general'),
 });
 
 const focus = createFocus({ keepPlace: places.keep, beforeEnter: leaveFields, showToast });
@@ -869,6 +871,7 @@ const palette = createPalette({
   onClosed: afterPalette,
   commands: () => [
     { label: 'Switch theme', run: () => prefs.switchTheme() },
+    ...THEMES.map((theme) => ({ label: `${theme.label} theme`, run: () => prefs.setTheme(theme.value) })),
     { label: 'Focus mode', run: () => focus.enter() },
     { label: 'Full screen', run: () => focus.toggleFullscreen() },
     { label: 'Reset layout', run: () => prefs.resetLayout() },
@@ -1340,6 +1343,7 @@ const shelf = createShelf({
   newBook: () => chapters.openNewBook(),
   switchTheme: () => prefs.switchTheme(),
   themeLabel: () => prefs.themeLabel(),
+  themeIcon: () => prefs.themeIcon(),
   reload: shelfRows,
   showToast,
   shelfPrefs: prefs.shelfPrefs,

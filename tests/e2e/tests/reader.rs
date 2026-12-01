@@ -1,9 +1,10 @@
-use serde_json::{Value, json};
 use jadeslip_core::{DEFAULT_LIMITS, Reader};
 use jadeslip_e2e::{
-    App, data_files_besides_covers, place_name, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_F11, KEY_LEFT, KEY_PAGE_DOWN, KEY_RIGHT, KEY_SPACE,
-    KEY_UP, MASK_CTRL, MASK_SHIFT, book_label, window_fullscreen_of, generated_book, largest_real_book, real_books, scratch_dir,
+    App, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_F11, KEY_LEFT, KEY_PAGE_DOWN, KEY_RIGHT, KEY_SPACE,
+    KEY_UP, MASK_CTRL, MASK_SHIFT, book_label, data_files_besides_covers, generated_book,
+    largest_real_book, place_name, real_books, scratch_dir, window_fullscreen_of,
 };
+use serde_json::{Value, json};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -73,7 +74,7 @@ const INSTALL: &str = r"(async()=>{
     palette: !element('palette').hidden,
     comfort: !element('comfort').hidden,
     focus: document.querySelector('.app').classList.contains('focus'),
-    theme: document.querySelector('.app').classList.contains('light') ? 'light' : 'dark',
+    theme: ['dark', 'light', 'sepia', 'custom'].find((name) => document.querySelector('.app').classList.contains(name)) ?? '',
     toast: element('toast').hidden ? '' : element('toast').textContent,
     active: document.activeElement?.id ?? '',
     filter: element('filter').value,
@@ -535,8 +536,15 @@ fn nested_checks(name: &str) {
     );
     let part = row_titled(&seen, "Part One");
     assert_eq!(part["vol"], true, "a parent is styled as a volume");
-    assert_eq!(part["num"], "", "titles that carry no numbers give a parent no range");
-    assert_eq!(row_titled(&seen, "Chapter One")["num"], "", "a chapter shows no position column");
+    assert_eq!(
+        part["num"], "",
+        "titles that carry no numbers give a parent no range"
+    );
+    assert_eq!(
+        row_titled(&seen, "Chapter One")["num"],
+        "",
+        "a chapter shows no position column"
+    );
     let scene = row_titled(&seen, "Scene Two");
     assert_eq!(scene["vol"], false);
     assert!(
@@ -1297,7 +1305,10 @@ fn quick_jump_finds_numbers_titles_and_commands_fast_on_the_largest_book() {
     palette_type(&mut app, "3000");
     let rows = app.js(PALETTE_ROWS);
     let label = rows[0]["label"].as_str().unwrap().to_owned();
-    assert!(label.starts_with("Chapter 3000:"), "the title carrying the number leads: {rows}");
+    assert!(
+        label.starts_with("Chapter 3000:"),
+        "the title carrying the number leads: {rows}"
+    );
     let hint = rows[0]["hint"].as_str().unwrap().to_owned();
     assert!(hint.starts_with("Position "), "{hint}");
     assert_eq!(rows[0]["on"], true);
@@ -1320,7 +1331,10 @@ fn quick_jump_finds_numbers_titles_and_commands_fast_on_the_largest_book() {
     palette_clear(&mut app);
     palette_type(&mut app, "chapter 42");
     assert!(
-        app.js(PALETTE_ROWS)[0]["label"].as_str().unwrap().starts_with("Chapter 42 "),
+        app.js(PALETTE_ROWS)[0]["label"]
+            .as_str()
+            .unwrap()
+            .starts_with("Chapter 42 "),
         "words before a number still jump"
     );
     palette_clear(&mut app);
@@ -1432,9 +1446,15 @@ fn quick_jump_in_edit_asks_first_and_gives_the_caret_back() {
     wait_view(&mut app, "!v.palette&&v.mode==='edit'", "still editing");
     app.type_text("w");
     let body_has = |text: &str| {
-        format!("document.getElementById('book-host').shadowRoot.querySelector('.ss-body').textContent.includes('{text}')")
+        format!(
+            "document.getElementById('book-host').shadowRoot.querySelector('.ss-body').textContent.includes('{text}')"
+        )
     };
-    wait_until(&mut app, &body_has("qqw"), "the caret coming back to the same place");
+    wait_until(
+        &mut app,
+        &body_has("qqw"),
+        "the caret coming back to the same place",
+    );
     assert!(caret.as_u64().is_some());
 
     app.key_with(KEY_K, MASK_CTRL);
@@ -1447,7 +1467,11 @@ fn quick_jump_in_edit_asks_first_and_gives_the_caret_back() {
     app.key(KEY_ESCAPE);
     wait_view(&mut app, "!v.dialog&&v.mode==='edit'", "keeping the edit");
     app.type_text("x");
-    wait_until(&mut app, &body_has("qqwx"), "the caret surviving the prompt");
+    wait_until(
+        &mut app,
+        &body_has("qqwx"),
+        "the caret surviving the prompt",
+    );
 
     app.key_with(KEY_K, MASK_CTRL);
     wait_view(&mut app, "v.palette", "the palette");
@@ -1460,7 +1484,11 @@ fn quick_jump_in_edit_asks_first_and_gives_the_caret_back() {
         "a command leaving the edit alone",
     );
     app.type_text("y");
-    wait_until(&mut app, &body_has("qqwxy"), "the caret staying through a command");
+    wait_until(
+        &mut app,
+        &body_has("qqwxy"),
+        "the caret staying through a command",
+    );
     app.close();
 }
 
@@ -1898,7 +1926,10 @@ fn prefs_survive_a_restart_and_corrupt_files_fall_back_without_a_crash() {
         told["fontPx"], "19px",
         "the change still applies this session"
     );
-    assert!(!told["toast"].as_str().unwrap().contains("os error"), "{told}");
+    assert!(
+        !told["toast"].as_str().unwrap().contains("os error"),
+        "{told}"
+    );
     stuck.close();
     let _ = std::fs::remove_file(&blocked);
     let _ = std::fs::remove_dir_all(&data);
@@ -1910,12 +1941,17 @@ fn layout(app: &mut App) -> Value {
 }
 
 fn number(value: &Value, key: &str) -> f64 {
-    value[key].as_f64().unwrap_or_else(|| panic!("{key} in {value}"))
+    value[key]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{key} in {value}"))
 }
 
 fn near(value: &Value, key: &str, wanted: f64) {
     let got = number(value, key);
-    assert!((got - wanted).abs() <= 0.5, "{key} is {got}, wanted {wanted}");
+    assert!(
+        (got - wanted).abs() <= 0.5,
+        "{key} is {got}, wanted {wanted}"
+    );
 }
 
 fn web_novel() -> PathBuf {
@@ -1974,7 +2010,10 @@ fn layout_controls_reshape_the_page_come_back_after_a_relaunch_and_reset() {
     ] {
         app.js(&format!("window.__pick('layout-font','{font}')"));
         let face = layout(&mut app)["face"].as_str().unwrap().to_owned();
-        assert!(face.starts_with(family) || face.starts_with(&format!("\"{family}\"")), "{font} gave {face}");
+        assert!(
+            face.starts_with(family) || face.starts_with(&format!("\"{family}\"")),
+            "{font} gave {face}"
+        );
     }
     wait_file(&prefs_path(&data), "\"font\":\"mono\"");
     let chosen = layout(&mut app);
@@ -1985,14 +2024,38 @@ fn layout_controls_reshape_the_page_come_back_after_a_relaunch_and_reset() {
     ready(&mut again);
     go(&mut again, ix);
     let back = layout(&mut again);
-    for key in ["maxWidth", "pad", "textWidth", "textLeft", "textTop", "lineHeight", "gap", "indent", "face", "sliders", "font"] {
+    for key in [
+        "maxWidth",
+        "pad",
+        "textWidth",
+        "textLeft",
+        "textTop",
+        "lineHeight",
+        "gap",
+        "indent",
+        "face",
+        "sliders",
+        "font",
+    ] {
         assert_eq!(back[key], chosen[key], "{key} after a relaunch");
     }
 
     again.js("window.__click('layout-reset')");
     wait_file(&prefs_path(&data), "\"width\":636");
     let reset = layout(&mut again);
-    for key in ["maxWidth", "pad", "textWidth", "textLeft", "textTop", "lineHeight", "gap", "indent", "face", "sliders", "font"] {
+    for key in [
+        "maxWidth",
+        "pad",
+        "textWidth",
+        "textLeft",
+        "textTop",
+        "lineHeight",
+        "gap",
+        "indent",
+        "face",
+        "sliders",
+        "font",
+    ] {
         assert_eq!(reset[key], start[key], "{key} after Reset layout");
     }
     again.close();
@@ -2005,7 +2068,10 @@ fn wait_fullscreen(app: &mut App, on: bool, what: &str) {
         if app.state()["fullscreen"] == json!(on) {
             break;
         }
-        assert!(Instant::now() < deadline, "{what}: the window never became fullscreen={on}");
+        assert!(
+            Instant::now() < deadline,
+            "{what}: the window never became fullscreen={on}"
+        );
         settle(20);
     }
     println!(
@@ -2063,7 +2129,10 @@ fn full_screen_follows_f11_the_panel_and_the_palette_and_esc_leaves_it() {
     wait_view(&mut app, "v.mode==='edit'", "Edit");
     app.key(KEY_F11);
     wait_fullscreen(&mut app, true, "F11 in Edit");
-    assert!(!view(&mut app)["unsaved"].as_bool().unwrap(), "F11 typed nothing");
+    assert!(
+        !view(&mut app)["unsaved"].as_bool().unwrap(),
+        "F11 typed nothing"
+    );
     app.key_with(KEY_F11, MASK_SHIFT);
     wait_view(&mut app, "v.focus", "Shift F11 adding focus in Edit");
     app.key_with(KEY_F11, MASK_SHIFT);
@@ -2157,6 +2226,33 @@ fn the_book_cannot_hide_its_chapter_and_its_own_css_and_fonts_still_apply() {
         "light theme keeps the book's colours"
     );
     assert_eq!(light["link"], "rgb(0, 0, 238)");
+    app.js("window.__click('prefs-theme-sepia')");
+    let sepia = app.js(CSS_AUDIT);
+    assert_eq!(
+        sepia["color"], "rgb(0, 0, 0)",
+        "sepia keeps the book's colours"
+    );
+    assert_eq!(sepia["link"], "rgb(0, 0, 238)");
+    for (bg, ink, color, back) in [
+        ("#1b2430", "#5a5040", "rgb(90, 80, 64)", "rgba(0, 0, 0, 0)"),
+        (
+            "#6e6a60",
+            "#ffffff",
+            "rgb(255, 255, 255)",
+            "rgba(0, 0, 0, 0)",
+        ),
+        ("#faf6ee", "#2b2b2b", "rgb(0, 0, 0)", "rgb(255, 255, 255)"),
+    ] {
+        app.js(&format!("{WEAR}('custom',{},{})", json!(bg), json!(ink)));
+        wait_until(
+            &mut app,
+            &format!("{WORN}('custom',{},{})", json!(bg), json!(ink)),
+            "the custom theme",
+        );
+        let custom = app.js(CSS_AUDIT);
+        assert_eq!(custom["color"], color, "custom {bg} {ink}: {custom}");
+        assert_eq!(custom["back"], back, "custom {bg} {ink}: {custom}");
+    }
     app.js("window.__click('prefs-theme-dark')");
 
     let chrome_width = "(()=>{const r=document.createRange();r.selectNodeContents(document.getElementById('count'));const n=document.getElementById('crumb');r.selectNodeContents(n);return r.getBoundingClientRect().width})()";
@@ -2330,7 +2426,9 @@ fn a_wheel_scroll_right_before_closing_is_the_place_that_comes_back() {
     settle(150);
     let shown = view(&mut next);
     let back = shown["top"].as_f64().unwrap() - start;
-    println!("the wheel travels {travel} px; after a close mid-scroll the place came back {back} px past the start");
+    println!(
+        "the wheel travels {travel} px; after a close mid-scroll the place came back {back} px past the start"
+    );
     assert!(
         (back - travel).abs() <= 2.0 * shown["line"].as_f64().unwrap() + 2.0,
         "the scroll right before closing was lost: {back} of {travel} px"
@@ -2397,12 +2495,19 @@ fn contents_hide_and_show_from_ctrl_t_the_top_bar_and_the_rail_keeping_the_place
     wait_view(&mut app, "v.contents", "the top bar showing the contents");
     assert_eq!(app.js(EXPANDED), json!(["true", "true"]));
     let back = text_width(&mut app);
-    assert!((back - with_rail).abs() <= 1.0, "the column narrows back: {back}");
+    assert!(
+        (back - with_rail).abs() <= 1.0,
+        "the column narrows back: {back}"
+    );
     let moved = moved_from(&mut app, &point);
     assert!(moved <= 2.0, "showing moved the text {moved} px");
 
     app.js("window.__click('hide-contents')");
-    wait_view(&mut app, "!v.contents", "the rail button hiding the contents");
+    wait_view(
+        &mut app,
+        "!v.contents",
+        "the rail button hiding the contents",
+    );
     assert_eq!(app.js(EXPANDED), json!(["false", "false"]));
     wait_file(&prefs_path(&data), "\"contents\":false");
     app.close();
@@ -2411,7 +2516,11 @@ fn contents_hide_and_show_from_ctrl_t_the_top_bar_and_the_rail_keeping_the_place
     again.wait_page_started();
     again.wait_first_text();
     again.js(INSTALL);
-    assert_eq!(view(&mut again)["contents"], false, "hidden after a restart");
+    assert_eq!(
+        view(&mut again)["contents"],
+        false,
+        "hidden after a restart"
+    );
     assert_eq!(again.js(EXPANDED), json!(["false", "false"]));
     again.close();
     assert_eq!(file_hash(&book), before, "the book is untouched");
@@ -2441,9 +2550,17 @@ fn ctrl_t_works_in_edit_and_fields_and_rename_and_focus_mode_bring_the_contents_
     app.key(KEY_E);
     wait_view(&mut app, "v.mode==='edit'", "Edit");
     app.key_with(KEY_T, MASK_CTRL);
-    wait_view(&mut app, "!v.contents && v.mode==='edit'", "Ctrl T hiding the contents in Edit");
+    wait_view(
+        &mut app,
+        "!v.contents && v.mode==='edit'",
+        "Ctrl T hiding the contents in Edit",
+    );
     app.key_with(KEY_T, MASK_CTRL);
-    wait_view(&mut app, "v.contents && v.mode==='edit'", "Ctrl T showing the contents in Edit");
+    wait_view(
+        &mut app,
+        "v.contents && v.mode==='edit'",
+        "Ctrl T showing the contents in Edit",
+    );
     app.key_with(KEY_T, MASK_CTRL);
     wait_view(&mut app, "!v.contents", "the contents hidden again");
     app.key(KEY_F2);
@@ -2454,7 +2571,11 @@ fn ctrl_t_works_in_edit_and_fields_and_rename_and_focus_mode_bring_the_contents_
     );
     assert_eq!(app.js(EXPANDED), json!(["true", "true"]));
     app.key(KEY_ESCAPE);
-    wait_view(&mut app, "v.active!=='rail-rename' && v.mode==='edit'", "Esc leaving the rename field");
+    wait_view(
+        &mut app,
+        "v.active!=='rail-rename' && v.mode==='edit'",
+        "Esc leaving the rename field",
+    );
     app.key(KEY_ESCAPE);
     wait_view(&mut app, "v.mode==='read' && !v.unsaved", "Read");
 
@@ -2463,7 +2584,11 @@ fn ctrl_t_works_in_edit_and_fields_and_rename_and_focus_mode_bring_the_contents_
     app.key(KEY_F);
     wait_view(&mut app, "v.focus", "focus mode");
     app.key_with(KEY_T, MASK_CTRL);
-    wait_view(&mut app, "!v.focus && v.contents", "Ctrl T leaving focus mode with the contents shown");
+    wait_view(
+        &mut app,
+        "!v.focus && v.contents",
+        "Ctrl T leaving focus mode with the contents shown",
+    );
     assert_eq!(app.js(EXPANDED), json!(["true", "true"]));
     let pane = "!document.getElementById('search-pane').hidden";
     let query = "document.getElementById('search-input').value";
@@ -2471,7 +2596,11 @@ fn ctrl_t_works_in_edit_and_fields_and_rename_and_focus_mode_bring_the_contents_
     wait_until(&mut app, pane, "Ctrl F opening Search in the panel");
     app.js("(()=>{const i=document.getElementById('search-input');i.value='the';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
     app.key_with(KEY_T, MASK_CTRL);
-    wait_view(&mut app, "!v.contents", "one Ctrl T on the Search tab closing the panel");
+    wait_view(
+        &mut app,
+        "!v.contents",
+        "one Ctrl T on the Search tab closing the panel",
+    );
     assert_eq!(app.js(pane), json!(false), "Search closes with the panel");
     app.key_with(KEY_T, MASK_CTRL);
     wait_until(&mut app, pane, "Ctrl T reopening the panel on Search");
@@ -2482,14 +2611,30 @@ fn ctrl_t_works_in_edit_and_fields_and_rename_and_focus_mode_bring_the_contents_
         "Search comes back docked"
     );
     app.key(KEY_ESCAPE);
-    wait_until(&mut app, "document.getElementById('search-pane').hidden", "Esc closing Search");
+    wait_until(
+        &mut app,
+        "document.getElementById('search-pane').hidden",
+        "Esc closing Search",
+    );
     app.js("document.getElementById('tab-contents').click()");
     wait_view(&mut app, "v.contents", "the Contents tab");
     app.key_with(KEY_T, MASK_CTRL);
-    wait_view(&mut app, "!v.contents", "Ctrl T closing the panel on Contents");
+    wait_view(
+        &mut app,
+        "!v.contents",
+        "Ctrl T closing the panel on Contents",
+    );
     app.key_with(KEY_T, MASK_CTRL);
-    wait_view(&mut app, "v.contents", "Ctrl T reopening the panel on Contents");
-    assert_eq!(app.js(pane), json!(false), "Contents comes back, not Search");
+    wait_view(
+        &mut app,
+        "v.contents",
+        "Ctrl T reopening the panel on Contents",
+    );
+    assert_eq!(
+        app.js(pane),
+        json!(false),
+        "Contents comes back, not Search"
+    );
     app.close();
     assert_eq!(file_hash(&book), before, "the book is untouched");
     let _ = std::fs::remove_dir_all(&data);
@@ -2522,12 +2667,24 @@ fn f1_lists_every_shortcut_and_the_header_tooltips_name_their_keys() {
     assert_eq!(sheet["rows"], sheet["listed"], "one row per binding");
     assert!(sheet["text"].as_str().unwrap().contains("Ctrl T"));
     app.key(KEY_ESCAPE);
-    wait_until(&mut app, "document.getElementById('keys-dialog').hidden", "Esc closing the sheet");
+    wait_until(
+        &mut app,
+        "document.getElementById('keys-dialog').hidden",
+        "Esc closing the sheet",
+    );
 
     app.key_with(KEY_D, MASK_CTRL);
-    wait_until(&mut app, "!document.getElementById('notes-pane').hidden&&document.getElementById('toggle-notes').classList.contains('on')", "Ctrl D opening notes");
+    wait_until(
+        &mut app,
+        "!document.getElementById('notes-pane').hidden&&document.getElementById('toggle-notes').classList.contains('on')",
+        "Ctrl D opening notes",
+    );
     app.key_with(KEY_D, MASK_CTRL);
-    wait_until(&mut app, "document.getElementById('notes-pane').hidden", "Ctrl D closing notes");
+    wait_until(
+        &mut app,
+        "document.getElementById('notes-pane').hidden",
+        "Ctrl D closing notes",
+    );
     app.key(KEY_E);
     wait_view(&mut app, "v.mode==='edit'", "Edit");
     assert_eq!(
@@ -2622,21 +2779,44 @@ fn ctrl_wheel_and_ctrl_keys_size_the_text_keep_the_place_and_never_zoom_the_page
         for key in ["zoomed", "ratio", "scale", "button", "bar"] {
             assert_eq!(now[key], chrome[key], "{step}: the chrome keeps its {key}");
         }
-        assert_eq!(app.state()["zoom"], zoom, "{step}: WebKit's page zoom never moves");
-        let top = app.js(&format!("window.__topOf({point})")).as_f64().unwrap();
-        assert!((top - start_top).abs() <= 2.0, "{step}: the top line moved {} px {shown}", top - start_top);
+        assert_eq!(
+            app.state()["zoom"],
+            zoom,
+            "{step}: WebKit's page zoom never moves"
+        );
+        let top = app
+            .js(&format!("window.__topOf({point})"))
+            .as_f64()
+            .unwrap();
+        assert!(
+            (top - start_top).abs() <= 2.0,
+            "{step}: the top line moved {} px {shown}",
+            top - start_top
+        );
         checks += 1;
     }
-    wait_until(&mut app, "document.getElementById('size-readout').hidden", "the readout going away");
+    wait_until(
+        &mut app,
+        "document.getElementById('size-readout').hidden",
+        "the readout going away",
+    );
 
     app.key(KEY_F);
     wait_view(&mut app, "v.focus", "focus mode");
     ctrl_wheel(&mut app, true, 1);
-    wait_view(&mut app, "v.fontPx === '19px'", "Ctrl and the wheel in focus");
+    wait_view(
+        &mut app,
+        "v.fontPx === '19px'",
+        "Ctrl and the wheel in focus",
+    );
     app.key(KEY_E);
     wait_view(&mut app, "v.mode === 'edit'", "Edit");
     ctrl_wheel(&mut app, false, 2);
-    let edit = wait_view(&mut app, "v.fontPx === '17px'", "Ctrl and the wheel in Edit");
+    let edit = wait_view(
+        &mut app,
+        "v.fontPx === '17px'",
+        "Ctrl and the wheel in Edit",
+    );
     assert_eq!(edit["mode"], "edit");
     assert_eq!(app.state()["zoom"], zoom, "no page zoom in Edit");
     println!("ctrl size: {checks} steps held the top line, chrome {chrome}");
@@ -2651,27 +2831,52 @@ fn spacing_presets_and_new_defaults_fit_more_words_on_a_web_novel_screen() {
     let mut app = App::launch_with_data(&book, &data);
     ready(&mut app);
     go(&mut app, 1840);
-    wait_until(&mut app, "document.getElementById('book-host').shadowRoot.textContent.includes('Chapter 1818')", "chapter 1818 at spine item 1840");
-    let on = |app: &mut App, id: &str| app.js(&format!("document.getElementById('{id}').classList.contains('on')"));
+    wait_until(
+        &mut app,
+        "document.getElementById('book-host').shadowRoot.textContent.includes('Chapter 1818')",
+        "chapter 1818 at spine item 1840",
+    );
+    let on = |app: &mut App, id: &str| {
+        app.js(&format!(
+            "document.getElementById('{id}').classList.contains('on')"
+        ))
+    };
     let defaults = view(&mut app);
-    assert!((defaults["line"].as_f64().unwrap() - 18.0 * 1.6).abs() < 0.5, "{defaults}");
-    assert_eq!(on(&mut app, "preset-comfortable"), true, "the defaults are Comfortable");
+    assert!(
+        (defaults["line"].as_f64().unwrap() - 18.0 * 1.6).abs() < 0.5,
+        "{defaults}"
+    );
+    assert_eq!(
+        on(&mut app, "preset-comfortable"),
+        true,
+        "the defaults are Comfortable"
+    );
     assert_eq!(on(&mut app, "preset-compact"), false);
     let comfortable = words_at_top(&mut app);
 
     app.js("window.__click('preset-compact')");
     let compact_view = wait_view(&mut app, "v.fontPx === '17px'", "Compact");
-    assert!((compact_view["line"].as_f64().unwrap() - 17.0 * 1.5).abs() < 0.5, "{compact_view}");
+    assert!(
+        (compact_view["line"].as_f64().unwrap() - 17.0 * 1.5).abs() < 0.5,
+        "{compact_view}"
+    );
     assert_eq!(on(&mut app, "preset-compact"), true);
     assert_eq!(on(&mut app, "preset-comfortable"), false);
     wait_file(&prefs_path(&data), "\"fontPx\":17");
     let saved = std::fs::read_to_string(prefs_path(&data)).unwrap();
-    assert!(saved.contains("\"lineHeight\":150") && saved.contains("\"paraGap\":40"), "{saved}");
+    assert!(
+        saved.contains("\"lineHeight\":150") && saved.contains("\"paraGap\":40"),
+        "{saved}"
+    );
     let compact_words = words_at_top(&mut app);
 
     app.js("window.__click('font-larger')");
     wait_view(&mut app, "v.fontPx === '18px'", "a size step");
-    assert_eq!(on(&mut app, "preset-compact"), false, "a changed value leaves the preset");
+    assert_eq!(
+        on(&mut app, "preset-compact"),
+        false,
+        "a changed value leaves the preset"
+    );
 
     app.js("window.__click('font-larger')");
     app.js("window.__slide('layout-lineHeight',172)");
@@ -2680,10 +2885,22 @@ fn spacing_presets_and_new_defaults_fit_more_words_on_a_web_novel_screen() {
     let first = words_at_top(&mut app);
     app.js("window.__click('preset-comfortable')");
     wait_view(&mut app, "v.fontPx === '18px'", "Comfortable");
-    assert_eq!(words_at_top(&mut app), comfortable, "Comfortable is the default look");
-    println!("words on screen, chapter 1818 at 1256x750: first defaults {first}, comfortable {comfortable}, compact {compact_words} {compact_view}");
-    assert!(comfortable as f64 >= first as f64 * 1.2, "{first} -> {comfortable}");
-    assert!(compact_words > comfortable, "{comfortable} -> {compact_words}");
+    assert_eq!(
+        words_at_top(&mut app),
+        comfortable,
+        "Comfortable is the default look"
+    );
+    println!(
+        "words on screen, chapter 1818 at 1256x750: first defaults {first}, comfortable {comfortable}, compact {compact_words} {compact_view}"
+    );
+    assert!(
+        comfortable as f64 >= first as f64 * 1.2,
+        "{first} -> {comfortable}"
+    );
+    assert!(
+        compact_words > comfortable,
+        "{comfortable} -> {compact_words}"
+    );
     app.close();
 }
 
@@ -2836,4 +3053,177 @@ fn a_chinese_chapter_counts_each_character_at_the_chinese_rate() {
         spaced / 250.0
     );
     app.close();
+}
+
+const WEAR: &str = r"((theme, bg, ink) => {
+  const element = (id) => document.getElementById(id);
+  element(`prefs-theme-${theme}`).click();
+  if (bg) {
+    for (const [name, value] of [['bg', bg], ['ink', ink]]) {
+      const hex = element(`prefs-custom-${name}-hex`);
+      hex.value = value;
+      hex.dispatchEvent(new Event('change'));
+    }
+  }
+  return true;
+})";
+
+const WORN: &str = r"((theme, bg, ink) => {
+  const app = document.querySelector('.app');
+  if (!app.classList.contains(theme)) return false;
+  if (!bg) return true;
+  const style = getComputedStyle(document.body);
+  return style.getPropertyValue('--bg').trim() === bg && style.getPropertyValue('--read').trim() === ink;
+})";
+
+const BOOK_INK: &str = r"(()=>{
+  const host = document.getElementById('book-host');
+  const root = host.shadowRoot.querySelector('.ss-body');
+  const out = { total: 0, keepLow: 0, own: 0, keepBackLow: 0, ms: 0, elements: 0, failing: 0, inked: host.classList.contains('theme-ink') };
+  if (!root) return out;
+  host.classList.remove('theme-ink');
+  const parse = (text) => { const m = text.match(/rgba?\(([^)]+)\)/); return m ? m[1].split(',').map(Number) : null; };
+  const lum = ([r, g, b]) => { const f = (v) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const ratio = (x, y) => { const a = lum(x); const b = lum(y); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); };
+  const same = (x, y) => x[0] === y[0] && x[1] === y[1] && x[2] === y[2];
+  const page = parse(getComputedStyle(document.querySelector('.app')).backgroundColor);
+  const read = parse(getComputedStyle(host).color);
+  root.getBoundingClientRect();
+  const started = performance.now();
+  const backs = new Map();
+  for (const at of root.querySelectorAll('*')) {
+    const style = getComputedStyle(at);
+    const own = parse(style.backgroundColor);
+    const back = own && (own.length < 4 || own[3] > 0) ? own : (backs.get(at.parentElement) ?? page);
+    backs.set(at, back);
+    if (ratio(parse(style.color), back) < 4.5) out.failing += 1;
+    out.elements += 1;
+  }
+  out.ms = performance.now() - started;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode() && out.total < 3000) {
+    const node = walker.currentNode;
+    if (!/\S/.test(node.data)) continue;
+    const style = getComputedStyle(node.parentElement);
+    if (style.display === 'none' || style.visibility === 'hidden') continue;
+    out.total += 1;
+    let back = null;
+    for (let at = node.parentElement; at && at !== host && !back; at = at.parentElement) { const c = parse(getComputedStyle(at).backgroundColor); if (c && (c.length < 4 || c[3] > 0)) back = c; }
+    const fore = parse(style.color);
+    if (!same(fore, read) || back) out.own += 1;
+    if (ratio(fore, back ?? page) < 4.5) {
+      out.keepLow += 1;
+      if (ratio(read, back ?? page) < 4.5) out.keepBackLow += 1;
+    }
+  }
+  out.readLow = ratio(read, page) < 4.5;
+  if (out.inked) host.classList.add('theme-ink');
+  return out;
+})()";
+
+#[derive(Default)]
+struct Tally {
+    total: u64,
+    low: u64,
+    own: u64,
+    back_low: u64,
+    elements: u64,
+    ms: Vec<f64>,
+    inked: bool,
+    read_low: bool,
+}
+
+#[test]
+#[ignore = "GUI: book colour experiment over JADESLIP_THEME_BOOKS or fixtures/real, counts only"]
+fn book_colours_on_every_theme_counts_only() {
+    let books: Vec<PathBuf> = match std::env::var_os("JADESLIP_THEME_BOOKS") {
+        Some(dir) => {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "epub"))
+                .collect();
+            found.sort();
+            found
+        }
+        None => real_books(),
+    };
+    let themes = [
+        ("dark", "dark", None::<(&str, &str)>),
+        ("light", "light", None),
+        ("sepia", "sepia", None),
+        ("custom dark", "custom", Some(("#1b2430", "#e3dcc8"))),
+        ("custom mid", "custom", Some(("#6e6a60", "#ffffff"))),
+        ("custom light", "custom", Some(("#faf6ee", "#2b2b2b"))),
+    ];
+    let mut sums: Vec<Tally> = (0..themes.len()).map(|_| Tally::default()).collect();
+    for (number, book) in books.iter().enumerate() {
+        let rows = Reader::open(File::open(book).unwrap(), DEFAULT_LIMITS)
+            .unwrap()
+            .rows()
+            .len();
+        let mut app = launch(book);
+        let step = (rows / 40).max(1);
+        for (at, (name, theme, colours)) in themes.iter().enumerate() {
+            let (bg, ink) = colours.map_or(("", ""), |(bg, ink)| (bg, ink));
+            let args = format!("({},{},{})", json!(theme), json!(bg), json!(ink));
+            app.js(&format!("{WEAR}{args}"));
+            wait_until(
+                &mut app,
+                &format!("{WORN}{args}"),
+                &format!("the {name} theme"),
+            );
+            let (mut total, mut low, mut own, mut back_low) = (0, 0, 0, 0);
+            for ix in (0..rows).step_by(step) {
+                go(&mut app, ix as u64);
+                let seen = app.js(BOOK_INK);
+                total += seen["total"].as_u64().unwrap();
+                low += seen["keepLow"].as_u64().unwrap();
+                own += seen["own"].as_u64().unwrap();
+                back_low += seen["keepBackLow"].as_u64().unwrap();
+                sums[at].ms.push(seen["ms"].as_f64().unwrap());
+                sums[at].elements += seen["elements"].as_u64().unwrap();
+                sums[at].inked = seen["inked"].as_bool().unwrap();
+                sums[at].read_low |= seen["readLow"].as_bool().unwrap();
+            }
+            println!(
+                "book {}: {name}: {total} runs, kept colours under 4.5:1 {low}, book-coloured {own}, failing runs still under 4.5:1 with only the colour replaced {back_low}",
+                number + 1
+            );
+            sums[at].total += total;
+            sums[at].low += low;
+            sums[at].own += own;
+            sums[at].back_low += back_low;
+        }
+        app.close();
+    }
+    println!("{} books", books.len());
+    println!(
+        "| theme | runs | (b) keep: under 4.5:1 | (a) replace all: under 4.5:1 / recoloured | (c) replace failing: under 4.5:1 / recoloured | (c) colour only, background kept: under 4.5:1 | (c) check: elements, ms total, ms per 1000 elements, worst chapter ms | replaces today |"
+    );
+    for ((name, ..), sum) in themes.iter().zip(sums) {
+        let share = |count: u64| {
+            format!(
+                "{count} ({:.1}%)",
+                100.0 * count as f64 / sum.total.max(1) as f64
+            )
+        };
+        let all_after = if sum.read_low { sum.total } else { 0 };
+        let failing_after = if sum.read_low { sum.low } else { 0 };
+        let ms: f64 = sum.ms.iter().sum();
+        let worst = sum.ms.iter().copied().fold(0.0, f64::max);
+        println!(
+            "| {name} | {} | {} | {} / {} | {} / {} | {} | {}, {ms:.0}, {:.2}, {worst:.0} | {} |",
+            sum.total,
+            share(sum.low),
+            share(all_after),
+            share(sum.own),
+            share(failing_after),
+            share(sum.low),
+            share(sum.back_low),
+            sum.elements,
+            1000.0 * ms / sum.elements.max(1) as f64,
+            sum.inked
+        );
+    }
 }

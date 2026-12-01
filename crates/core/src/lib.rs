@@ -29,6 +29,7 @@ mod searches;
 mod spell;
 pub mod storage;
 mod temp;
+mod theme;
 mod trash;
 mod worker;
 mod zip;
@@ -49,24 +50,22 @@ pub use book::{BookSummary, ChapterRow, Extracted, LinkTarget, Reader, RenderedC
 pub use canon::proof;
 pub use chapter::VisibleText;
 pub use clean::{CleanRule, RULES, RuleSpec};
-pub use cover::{CoverFormat, CoverRef};
 pub use commit::{
     Book, CommitPhases, CommitReport, DraftFit, DraftOffer, HistoryPoint, PointChanges,
 };
+pub use cover::{CoverFormat, CoverRef};
 pub use edit::{AfterBlock, BlockChange, BlockEdits, BlockOrigin, SaveOutcome, SavedChapter};
 pub use history::{DiffKind, DiffPart, PointId, PointKind, Pruned};
 pub use library::{
     AddOutcome, CoverFound, CoverStamp, Library, LibraryConfig, Mark, Migration, Removal,
     ResumePoint, ShelfAdd, ShelfEntry, WordStamp, key_hex, parse_key,
 };
-pub use temp::TempFile;
-pub use trash::Trash;
 pub use manage::{ChapterOp, DeletedChapter, Managed, NewBookMeta, check_new_book};
 pub use package::{Toc, TocEntry, TocSource};
 pub use prefs::{Keep, Prefs, ReadingPace, Store, Theme};
 pub use replace::{
-    AppliedReplace, FixOffer, ReplaceExclusion, ReplacePreview, ReplaceRequest,
-    RuleTally, TouchedChapter,
+    AppliedReplace, FixOffer, ReplaceExclusion, ReplacePreview, ReplaceRequest, RuleTally,
+    TouchedChapter,
 };
 pub use sanitize::ChapterKind;
 pub use search::{
@@ -78,6 +77,11 @@ pub use spell::dictionaries::{
     SpellChoice, SpellLanguage, dictionaries_dir, installed, passage_tags, resolve,
 };
 pub use spell::{Misspelling, Speller};
+pub use temp::TempFile;
+pub use theme::{
+    MIN_TEXT_CONTRAST, PAIRS, Palette, Rgb, adjust_ink, contrast, derive, replaces_book_colours,
+};
+pub use trash::Trash;
 pub use worker::{PatternEngine, probe_worker, run_worker};
 pub use zip::{EntryName, NewEntry, ReadAt, RecordingReader, RevertKind, RevertRow};
 
@@ -253,7 +257,9 @@ mod plain_io_tests {
             assert!(message.ends_with('.'), "{code}: {message}");
         }
         let missing = Error::Io(std::io::ErrorKind::NotFound.into()).user_message();
-        assert_eq!(missing, "The book could not be read. The file is not there.");
+        assert_eq!(
+            missing,
+            "The book could not be read. The file is not there."
+        );
     }
 }
-

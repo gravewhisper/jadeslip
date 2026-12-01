@@ -1,15 +1,15 @@
 use crate::headings::HeadingBatch;
-use crate::search::{ApplyBatch, ReplaceCommand, SearchBatch, SearchRequest, Searches};
 use crate::library::OpenFailure;
+use crate::search::{ApplyBatch, ReplaceCommand, SearchBatch, SearchRequest, Searches};
 use crate::session::{CloseStep, Opening, Ready, Session, guarded};
-use serde::{Deserialize, Serialize};
 use jadeslip_core::check_new_book;
 use jadeslip_core::{
     AfterBlock, BackupStatus, BlockEdits, ChapterIx, ChapterKind, ChapterOp, ChapterRev, CleanRule,
     DeletedChapter, DomPoint, DomRange, DraftOffer, Error, FixOffer, LinkTarget, NewBookMeta,
-    Prefs, RULES, Reader, ReadingPace, ReplaceExclusion, SaveOutcome, SearchMemory, SearchScope,
-    TocEntry, TocSource, VisRange,
+    Palette, Prefs, RULES, Reader, ReadingPace, ReplaceExclusion, Rgb, SaveOutcome, SearchMemory,
+    SearchScope, TocEntry, TocSource, VisRange,
 };
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::Instant;
 use tauri::{AppHandle, DragDropEvent, Manager, State, WebviewWindow, Window, WindowEvent};
@@ -281,7 +281,9 @@ pub fn new_book(session: State<'_, Session>, meta: NewBookMeta) -> Result<NewBoo
         let ready = session
             .create_book(&meta)
             .map_err(|error| error.user_message())?;
-        Ok(NewBookView::Opened(Box::new(opened_view(&session, &ready)?)))
+        Ok(NewBookView::Opened(Box::new(opened_view(
+            &session, &ready,
+        )?)))
     })
 }
 
@@ -332,9 +334,7 @@ pub struct TocView {
 }
 
 fn toc_row(reader: &Reader, entry: &TocEntry) -> TocRow {
-    let row = entry
-        .target
-        .and_then(|ix| reader.rows().get(ix.0 as usize));
+    let row = entry.target.and_then(|ix| reader.rows().get(ix.0 as usize));
     TocRow {
         label: entry.label.chars().take(MAX_LABEL_CHARS).collect(),
         ix: entry.target.map(|ix| ix.0),
@@ -400,6 +400,25 @@ pub fn prefs_get(session: State<'_, Session>) -> Prefs {
 #[tauri::command(async)]
 pub fn prefs_set(session: State<'_, Session>, prefs: Prefs) -> Result<(), String> {
     session.saved.set_prefs(prefs)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomLook {
+    palette: Palette,
+    contrast: f64,
+    adjusted: Rgb,
+    book_ink: bool,
+}
+
+#[tauri::command]
+pub fn custom_look(bg: Rgb, ink: Rgb) -> CustomLook {
+    CustomLook {
+        palette: jadeslip_core::derive(bg, ink),
+        contrast: jadeslip_core::contrast(bg, ink),
+        adjusted: jadeslip_core::adjust_ink(bg, ink),
+        book_ink: jadeslip_core::replaces_book_colours(bg),
+    }
 }
 
 #[tauri::command(async)]

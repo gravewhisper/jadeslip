@@ -3,6 +3,7 @@ import {
   KEEP_PERIODS, backupAsk, cleanedText, isShorter, keepAsk, lastCleanupText, storageRows, wordsText,
 } from './preferences-model.js';
 import { FONTS, FONT_RANGE, PRESETS, isPreset } from './prefs.js';
+import { MIN_TEXT_CONTRAST, THEMES, hexColour, lowText, ratioText } from './theme-model.js';
 import { sizeText } from './shelf-model.js';
 import { sheetRows } from './shortcuts.js';
 import { languageName } from './spelling.js';
@@ -46,8 +47,7 @@ export function createPreferences({ prefs, showToast, onClosed }) {
 
   function paint(now) {
     pick([
-      ['prefs-theme-dark', now.theme === 'dark'],
-      ['prefs-theme-light', now.theme === 'light'],
+      ...THEMES.map((theme) => [`prefs-theme-${theme.value}`, now.theme === theme.value]),
       ['prefs-pages-scroll', now.pages === 'scroll'],
       ['prefs-pages-auto', now.pages === 'auto'],
       ['prefs-spelling-on', now.spelling],
@@ -59,6 +59,30 @@ export function createPreferences({ prefs, showToast, onClosed }) {
     element('prefs-font-smaller').disabled = now.fontPx <= FONT_RANGE.min;
     element('prefs-font-larger').disabled = now.fontPx >= FONT_RANGE.max;
     fonts.value = now.font;
+    paintCustom(now);
+  }
+
+  const COLOURS = [['bg', 'customBg'], ['ink', 'customInk']];
+  const typing = new Set();
+
+  function paintCustom(now) {
+    element('prefs-custom').hidden = now.theme !== 'custom';
+    for (const [name, key] of COLOURS) {
+      element(`prefs-custom-${name}`).value = now[key];
+      if (!typing.has(key)) element(`prefs-custom-${name}-hex`).value = now[key];
+    }
+    const look = prefs.look();
+    element('prefs-custom-ratio').textContent = look ? ratioText(look.contrast) : '';
+    const low = look !== null && look.contrast < MIN_TEXT_CONTRAST;
+    element('prefs-custom-warn').hidden = !low;
+    element('prefs-custom-warn-text').textContent = low ? lowText(look.contrast) : '';
+  }
+
+  function pickColour(key, text) {
+    typing.delete(key);
+    const colour = hexColour(text);
+    if (colour && colour !== prefs.current()[key]) prefs.change({ [key]: colour });
+    else paintCustom(prefs.current());
   }
 
   function showSection(name, focus = false) {
@@ -207,8 +231,9 @@ export function createPreferences({ prefs, showToast, onClosed }) {
 
   const reveal = (which) => storageReveal(which).catch((failure) => showToast(`The folder could not be shown. ${plainError(failure)}`));
 
-  function open(opener = null) {
+  function open(opener = null, at = section) {
     if (!scrim.hidden) return;
+    section = at;
     returnTo = opener ?? document.activeElement;
     cleanResult.textContent = '';
     scrim.hidden = false;
@@ -235,8 +260,20 @@ export function createPreferences({ prefs, showToast, onClosed }) {
     event.preventDefault();
     showSection(SECTIONS[(SECTIONS.indexOf(section) + by + SECTIONS.length) % SECTIONS.length], true);
   });
-  element('prefs-theme-dark').addEventListener('click', () => prefs.change({ theme: 'dark' }));
-  element('prefs-theme-light').addEventListener('click', () => prefs.change({ theme: 'light' }));
+  for (const theme of THEMES) element(`prefs-theme-${theme.value}`).addEventListener('click', () => prefs.setTheme(theme.value));
+  for (const [name, key] of COLOURS) {
+    element(`prefs-custom-${name}`).addEventListener('change', (event) => pickColour(key, event.target.value));
+    const hex = element(`prefs-custom-${name}-hex`);
+    hex.addEventListener('input', () => typing.add(key));
+    hex.addEventListener('change', () => pickColour(key, hex.value));
+    hex.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') pickColour(key, hex.value);
+    });
+  }
+  element('prefs-custom-adjust').addEventListener('click', () => {
+    const look = prefs.look();
+    if (look) prefs.change({ customInk: look.adjusted });
+  });
   element('prefs-pages-scroll').addEventListener('click', () => prefs.change({ pages: 'scroll' }));
   element('prefs-pages-auto').addEventListener('click', () => prefs.change({ pages: 'auto' }));
   for (const [name, values] of Object.entries(PRESETS)) element(`prefs-preset-${name}`).addEventListener('click', () => prefs.change(values));

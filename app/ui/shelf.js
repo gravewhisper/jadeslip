@@ -30,7 +30,7 @@ const buttonOf = (item) => (item.matches('button') ? item : item.querySelector('
 const ICON_OF_STATE = { mine: 'pen-line', finished: 'check' };
 const GO_ICON = { mine: 'pencil', reading: 'book-open', new: 'book-open', finished: 'book-open' };
 
-export function createShelf({ openBook, openPicker, addPicker, newBook, switchTheme, themeLabel, reload, showToast, shelfPrefs, setShelfPrefs, onExport, cleanBook }) {
+export function createShelf({ openBook, openPicker, addPicker, newBook, switchTheme, themeLabel, themeIcon, reload, showToast, shelfPrefs, setShelfPrefs, onExport, cleanBook }) {
   const lib = element('lib');
   const grid = element('shelf-grid');
   const rows = element('shelf-rows');
@@ -542,7 +542,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
     const label = themeLabel();
     button.setAttribute('aria-label', label);
     button.title = label;
-    button.querySelector('use').setAttribute('href', label === 'Light theme' ? '#i-sun' : '#i-moon');
+    button.querySelector('use').setAttribute('href', themeIcon());
   }
 
   function paintMoving(state) {
