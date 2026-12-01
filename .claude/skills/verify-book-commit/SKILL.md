@@ -78,7 +78,7 @@ Still open, kept as `findings/external-write-between-recheck-and-rename` (must k
 
 ## Coverage
 
-The model was last confirmed against the code at **commit `ba47b58`** (2026-11-22). `coverage.json` stores a hash of each covered function body as it was at that commit. `run.sh drift` names each function whose text has changed since.
+The model was last confirmed against the code at **commit `2744ab2`** (2026-12-02). `coverage.json` stores a hash of each covered function body as it was at that commit. `run.sh drift` names each function whose text has changed since.
 
 | Model action | Code |
 |---|---|

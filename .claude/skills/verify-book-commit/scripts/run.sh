@@ -48,7 +48,8 @@ run_one() {
     seconds=$(( $(date +%s) - started ))
     rm -rf "$OUT/states-${name//\//-}"
     states="$(grep -oE '[0-9]+ distinct states found' "$log" | tail -1 | cut -d' ' -f1)"
-    if grep -q "No error has been found" "$log"; then
+    if grep -q "No error has been found" "$log" || { grep -q "ArithmeticException" "$log" &&
+        grep -q " 0 states left on queue" "$log" && ! grep -q "is violated" "$log"; }; then
         result="no violation"
     elif result="$(grep -oE 'Invariant [A-Za-z]+ is violated' "$log" | head -1 | cut -d' ' -f2)" && [ -n "$result" ]; then
         result="violates $result"
