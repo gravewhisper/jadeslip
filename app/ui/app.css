@@ -58,6 +58,8 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .where{max-width:240px;padding:0 var(--s1);font-size:var(--fs-caption)}
 .mono{font-family:'IBM Plex Mono',monospace;font-size:var(--fs-caption)}
 .pct{padding-right:var(--s1)}
+.timeleft{color:var(--muted);font-size:var(--fs-caption);font-variant-numeric:tabular-nums;padding-right:var(--s1);white-space:nowrap}
+.timeleft[hidden]{display:none}
 .btn.primary{background:var(--accent);color:var(--on);font-weight:600;box-shadow:none}
 .btn.primary:hover:enabled{opacity:.9;background:var(--accent)}
 .btn.primary .key{color:var(--on);border-color:currentColor}

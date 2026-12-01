@@ -63,7 +63,7 @@ pub use temp::TempFile;
 pub use trash::Trash;
 pub use manage::{ChapterOp, DeletedChapter, Managed, NewBookMeta, check_new_book};
 pub use package::{Toc, TocEntry, TocSource};
-pub use prefs::{Keep, Prefs, Store, Theme};
+pub use prefs::{Keep, Prefs, ReadingPace, Store, Theme};
 pub use replace::{
     AppliedReplace, FixOffer, ReplaceExclusion, ReplacePreview, ReplaceRequest,
     RuleTally, TouchedChapter,

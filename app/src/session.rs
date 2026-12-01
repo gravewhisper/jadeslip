@@ -3,7 +3,7 @@ use crate::headings::Headings;
 use crate::search::{Applies, Searches};
 use jadeslip_core::{
     Book, BookKey, ChapterIx, DomPoint, Error, Library, LibraryConfig, Migration, NewBookMeta,
-    Prefs, Reader, SearchMemory, Store,
+    Prefs, Reader, ReadingPace, SearchMemory, Store,
 };
 use std::ffi::OsString;
 use std::fs::File;
@@ -155,6 +155,20 @@ impl Saved {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.store()?
             .set_searches(memory)
+            .map_err(|error| error.user_message())
+    }
+
+    pub fn pace(&self) -> ReadingPace {
+        self.store().map(Store::pace).unwrap_or_default()
+    }
+
+    pub fn set_pace(&self, pace: ReadingPace) -> Result<(), String> {
+        let _writing = self
+            .writing
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.store()?
+            .set_pace(pace)
             .map_err(|error| error.user_message())
     }
 

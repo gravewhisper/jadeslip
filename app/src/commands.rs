@@ -5,9 +5,9 @@ use crate::session::{CloseStep, Opening, Ready, Session, guarded};
 use serde::{Deserialize, Serialize};
 use jadeslip_core::check_new_book;
 use jadeslip_core::{
-    AfterBlock, BackupStatus, BlockEdits, ChapterIx, ChapterKind, ChapterOp, ChapterRev,
-    CleanRule, DeletedChapter, DomPoint, DomRange, DraftOffer, Error, FixOffer, LinkTarget,
-    NewBookMeta, Prefs, RULES, Reader, ReplaceExclusion, SaveOutcome, SearchMemory, SearchScope,
+    AfterBlock, BackupStatus, BlockEdits, ChapterIx, ChapterKind, ChapterOp, ChapterRev, CleanRule,
+    DeletedChapter, DomPoint, DomRange, DraftOffer, Error, FixOffer, LinkTarget, NewBookMeta,
+    Prefs, RULES, Reader, ReadingPace, ReplaceExclusion, SaveOutcome, SearchMemory, SearchScope,
     TocEntry, TocSource, VisRange,
 };
 use std::path::PathBuf;
@@ -400,6 +400,16 @@ pub fn prefs_get(session: State<'_, Session>) -> Prefs {
 #[tauri::command(async)]
 pub fn prefs_set(session: State<'_, Session>, prefs: Prefs) -> Result<(), String> {
     session.saved.set_prefs(prefs)
+}
+
+#[tauri::command(async)]
+pub fn pace_get(session: State<'_, Session>) -> ReadingPace {
+    session.saved.pace()
+}
+
+#[tauri::command(async)]
+pub fn pace_set(session: State<'_, Session>, pace: ReadingPace) -> Result<(), String> {
+    session.saved.set_pace(pace)
 }
 
 #[tauri::command(async)]

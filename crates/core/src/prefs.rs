@@ -8,6 +8,11 @@ use std::path::{Path, PathBuf};
 
 const PREFS_FILE: &str = "prefs.json";
 const SEARCHES_FILE: &str = "searches.json";
+const PACE_FILE: &str = "pace.json";
+const MAX_PACE_BYTES: u64 = 4 << 10;
+const SLOWEST_SAVED_PACE: f64 = 30.0;
+const FASTEST_SAVED_PACE: f64 = 2000.0;
+const MOST_SAVED_MINUTES: f64 = 1_000_000.0;
 const MAX_FILE_BYTES: u64 = 4 << 20;
 pub const MIN_FONT_PX: u16 = 14;
 pub const MAX_FONT_PX: u16 = 28;
@@ -234,6 +239,24 @@ impl Default for Prefs {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct ReadingPace {
+    pub units: f64,
+    pub minutes: f64,
+}
+
+impl ReadingPace {
+    pub fn checked(self) -> Option<ReadingPace> {
+        let ReadingPace { units, minutes } = self;
+        let sane = units.is_finite()
+            && minutes.is_finite()
+            && (0.0..=MOST_SAVED_MINUTES).contains(&minutes)
+            && units >= minutes * SLOWEST_SAVED_PACE
+            && units <= minutes * FASTEST_SAVED_PACE;
+        sane.then_some(self)
+    }
+}
+
 pub struct Store {
     dir: PathBuf,
 }
@@ -277,6 +300,20 @@ impl Store {
 
     pub fn set_searches(&self, memory: &SearchMemory) -> Result<(), Error> {
         self.write_bytes(SEARCHES_FILE, memory.to_bytes().map_err(Error::Book)?)
+    }
+
+    pub fn pace(&self) -> ReadingPace {
+        read_small(&self.dir.join(PACE_FILE), MAX_PACE_BYTES)
+            .and_then(|bytes| serde_json::from_slice::<ReadingPace>(&bytes).ok())
+            .and_then(ReadingPace::checked)
+            .unwrap_or_default()
+    }
+
+    pub fn set_pace(&self, pace: ReadingPace) -> Result<(), Error> {
+        let pace = pace
+            .checked()
+            .ok_or_else(|| Error::Book("That reading pace is out of range.".to_owned()))?;
+        self.write(PACE_FILE, &pace)
     }
 
     fn write(&self, name: &str, value: &impl Serialize) -> Result<(), Error> {
@@ -328,6 +365,44 @@ mod tests {
         };
         Store::new(dir.clone()).set_prefs(&chosen).unwrap();
         assert_eq!(Store::new(dir).prefs(), chosen);
+    }
+
+    #[test]
+    fn pace_survives_a_new_store_and_a_missing_file_is_the_default() {
+        let dir = scratch("pace");
+        let store = Store::new(dir.clone());
+        assert_eq!(store.pace(), ReadingPace::default());
+        let pace = ReadingPace {
+            units: 4100.5,
+            minutes: 17.25,
+        };
+        store.set_pace(pace).unwrap();
+        assert_eq!(Store::new(dir).pace(), pace);
+    }
+
+    #[test]
+    fn a_damaged_or_absurd_pace_reads_as_the_default_and_is_never_written() {
+        let dir = scratch("pace-bad");
+        let store = Store::new(dir.clone());
+        let last = br#"{"units": 1e309, "minutes": 1}"#;
+        for bytes in [
+            &br#"{"units": 50"#[..],
+            br"[]",
+            br#"{"units": -5, "minutes": 1}"#,
+            br#"{"units": 99999, "minutes": 1}"#,
+            br#"{"units": 1, "minutes": 10}"#,
+            last,
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(PACE_FILE), bytes).unwrap();
+            assert_eq!(store.pace(), ReadingPace::default());
+        }
+        let absurd = ReadingPace {
+            units: f64::NAN,
+            minutes: 1.0,
+        };
+        assert!(store.set_pace(absurd).is_err());
+        assert_eq!(std::fs::read(dir.join(PACE_FILE)).unwrap(), last);
     }
 
     #[test]

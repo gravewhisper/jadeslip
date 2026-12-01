@@ -5,7 +5,7 @@ const SAVE_MS = 300;
 const STILL_MS = 34;
 const STILL_WAIT_MS = 300;
 
-export function createPlaces({ scroller, host, pages, chapterNow, save, onProgress }) {
+export function createPlaces({ scroller, host, pages, chapterNow, save, onProgress, onPlace }) {
   let held = null;
   let expected = null;
   let settleTimer = null;
@@ -52,6 +52,7 @@ export function createPlaces({ scroller, host, pages, chapterNow, save, onProgre
 
   function settle() {
     held = capture();
+    onPlace(held.point);
     queueSave();
   }
 
@@ -77,12 +78,14 @@ export function createPlaces({ scroller, host, pages, chapterNow, save, onProgre
     change();
     held = place;
     apply(place);
+    onPlace(place.point);
     queueSave();
   }
 
   function moved() {
     clearTimeout(settleTimer);
     held = capture();
+    onPlace(held.point);
     queueSave();
     onProgress();
   }
@@ -97,6 +100,7 @@ export function createPlaces({ scroller, host, pages, chapterNow, save, onProgre
     clearTimeout(settleTimer);
     held = { point, inset: 0 };
     apply(held);
+    onPlace(point);
   }
 
   function chapterShown(keepScroll = false) {

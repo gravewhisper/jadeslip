@@ -46,6 +46,17 @@ const INSTALL: &str = r"(async()=>{
     const top = window.__map.topOfPoint(body(), { block: point.block, offset_u16: point.units });
     return top === null ? null : top - scroller.getBoundingClientRect().top;
   };
+  window.__wordsLeft = (point) => {
+    const words = (text) => (text.match(/\S+/g) || []).length;
+    let count = 0;
+    for (const block of body().querySelectorAll('[data-ss-b]')) {
+      const ix = Number(block.getAttribute('data-ss-b'));
+      if (!point || ix > point.block) count += words(block.textContent);
+      else if (ix === point.block) count += words(block.textContent.slice(point.units));
+    }
+    return count;
+  };
+  window.__hanIn = () => (body().textContent.match(/[一-鿿]/g) || []).length;
   window.__view = () => ({
     top: scroller.scrollTop,
     room: scroller.scrollHeight - scroller.clientHeight,
@@ -54,6 +65,7 @@ const INSTALL: &str = r"(async()=>{
     where: element('where-title').title,
     title: element('where-title').textContent.length,
     pct: element('pct').textContent,
+    left: element('time-left').hidden ? '' : element('time-left').textContent,
     fill: element('fill').style.width,
     mode: element('mode-edit').classList.contains('on') ? 'edit' : 'read',
     unsaved: !element('unsaved').hidden,
@@ -2672,5 +2684,156 @@ fn spacing_presets_and_new_defaults_fit_more_words_on_a_web_novel_screen() {
     println!("words on screen, chapter 1818 at 1256x750: first defaults {first}, comfortable {comfortable}, compact {compact_words} {compact_view}");
     assert!(comfortable as f64 >= first as f64 * 1.2, "{first} -> {comfortable}");
     assert!(compact_words > comfortable, "{comfortable} -> {compact_words}");
+    app.close();
+}
+
+fn minutes_in(label: &str) -> f64 {
+    let words: Vec<&str> = label.split(' ').collect();
+    let number = |text: &str| text.parse::<f64>().unwrap();
+    match words.as_slice() {
+        [minutes, "min", "left", "in", "chapter"] => number(minutes),
+        [hours, "h", "left", "in", "chapter"] => number(hours) * 60.0,
+        [hours, "h", minutes, "min", "left", "in", "chapter"] => {
+            number(hours) * 60.0 + number(minutes)
+        }
+        _ => panic!("not a time left: {label:?}"),
+    }
+}
+
+fn assert_minutes(view: &Value, expected: f64, what: &str) -> f64 {
+    let shown = minutes_in(view["left"].as_str().unwrap());
+    let rounded = expected.round().max(1.0);
+    assert!(
+        (shown - rounded).abs() <= 1.0,
+        "{what}: shows {shown} min, the text left reads in {expected:.2}"
+    );
+    shown
+}
+
+fn words_left(app: &mut App, point: &Value) -> f64 {
+    app.js(&format!("window.__wordsLeft({point})"))
+        .as_f64()
+        .unwrap()
+}
+
+fn saved_pace(data: &Path) -> Option<(f64, f64)> {
+    let text = std::fs::read_to_string(data.join("pace.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    Some((value["units"].as_f64()?, value["minutes"].as_f64()?))
+}
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh reader, headless output"]
+fn the_time_left_in_the_chapter_follows_the_scroll_and_hides_in_edit() {
+    let book = generated_book("large-h1-p");
+    let data = fresh_data("time-left");
+    let mut app = App::launch_with_data(&book, &data);
+    ready(&mut app);
+    let start = wait_view(&mut app, "v.left!==''", "the time left");
+    let all = words_left(&mut app, &Value::Null);
+    let first = assert_minutes(&start, all / 250.0, "chapter start");
+    assert!(first >= 8.0, "{start}");
+    let mut shown = Vec::new();
+    for share in [0.25, 0.5, 0.75] {
+        let point = scroll_to(&mut app, share);
+        assert!(!point.is_null());
+        let at = view(&mut app);
+        let left = words_left(&mut app, &point);
+        shown.push(assert_minutes(&at, left / 250.0, &format!("{share} down")));
+    }
+    assert!(
+        shown.windows(2).all(|pair| pair[1] < pair[0]) && shown[0] < first,
+        "{first} then {shown:?}"
+    );
+    scroll_to(&mut app, 1.0);
+    assert_eq!(view(&mut app)["left"], "1 min left in chapter");
+    scroll_to(&mut app, 0.5);
+    let before_edit = view(&mut app)["left"].clone();
+    app.key(KEY_E);
+    let editing = wait_view(&mut app, "v.mode==='edit'", "Edit");
+    assert_eq!(editing["left"], "", "no time left while editing");
+    assert_eq!(
+        app.js("document.getElementById('time-left').hidden"),
+        json!(true)
+    );
+    app.key(KEY_ESCAPE);
+    let back = wait_view(
+        &mut app,
+        "v.mode==='read'&&v.left!==''",
+        "the time left again",
+    );
+    assert_eq!(back["left"], before_edit);
+    assert!(!data.join("pace.json").exists(), "jumps teach no pace");
+    println!("time left at 0, 25, 50 and 75 percent: {first} {shown:?} min for {all} words");
+    app.close();
+}
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh reader, headless output"]
+fn a_saved_pace_sets_the_time_left_and_steady_reading_saves_a_new_one() {
+    let book = generated_book("large-h1-p");
+    let data = fresh_data("pace");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("pace.json"), br#"{"units":5000,"minutes":10}"#).unwrap();
+    let mut app = App::launch_with_data(&book, &data);
+    ready(&mut app);
+    let start = wait_view(&mut app, "v.left!==''", "the time left");
+    let seeded = (5000.0 + 250.0 * 2.0) / (10.0 + 2.0);
+    let all = words_left(&mut app, &Value::Null);
+    let first = assert_minutes(&start, all / seeded, "a saved pace");
+    assert!(
+        (first - all / 250.0).abs() >= 3.0,
+        "the saved pace is not the default"
+    );
+    let line = start["line"].as_f64().unwrap();
+    let mut read = 0;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while saved_pace(&data) == Some((5000.0, 10.0)) {
+        assert!(Instant::now() < deadline, "no pace was saved");
+        let before = app.js("window.__point()");
+        app.js(&format!(
+            "(()=>{{document.getElementById('scroller').scrollTop+={};return true}})()",
+            line * 2.0
+        ));
+        settle(2_000);
+        let after = app.js("window.__point()");
+        read += (words_left(&mut app, &before) - words_left(&mut app, &after)) as i64;
+    }
+    let (units, minutes) = saved_pace(&data).unwrap();
+    assert!(minutes > 10.0 && units > 5000.0, "{units} {minutes}");
+    let learned = (units + 500.0) / (minutes + 2.0);
+    assert!(
+        learned > seeded,
+        "about 650 wpm reading lifts {seeded:.0} to {learned:.0}"
+    );
+    println!(
+        "read {read} words in two-line steps every 2 s; saved pace {learned:.0} wpm from {seeded:.0}"
+    );
+    app.close();
+}
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh reader, headless output"]
+fn a_chinese_chapter_counts_each_character_at_the_chinese_rate() {
+    let book = scratch_dir().join("long-han.epub");
+    let mut zip = jadeslip_fixtures::zip::ZipWriter::new(File::create(&book).unwrap());
+    jadeslip_fixtures::books::long_han(&mut zip).unwrap();
+    zip.finish().unwrap();
+    let data = fresh_data("han");
+    let mut app = App::launch_with_data(&book, &data);
+    ready(&mut app);
+    let start = wait_view(&mut app, "v.left!==''", "the time left");
+    let han = app.js("window.__hanIn()").as_f64().unwrap();
+    let spaced = words_left(&mut app, &Value::Null);
+    let shown = assert_minutes(&start, han / 390.0, "Chinese at 390 characters a minute");
+    assert!(
+        shown >= 10.0 && spaced / 250.0 < 3.0,
+        "{han} characters show {shown} min where words between spaces would read in {:.1}",
+        spaced / 250.0
+    );
+    println!(
+        "{han} Han characters show {shown} min; whitespace words would read in {:.1} min",
+        spaced / 250.0
+    );
     app.close();
 }

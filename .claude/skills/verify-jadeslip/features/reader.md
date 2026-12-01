@@ -9,6 +9,7 @@ A reader opens an EPUB and reads it. The book renders chapter by chapter in the 
 - `read-contents` jumps to a chapter from the contents rail (`#toc-list`), filtered by `#filter`.
 - `read-jump` jumps with the Ctrl+K palette (`#palette-input`).
 - `read-place` saves the reading place into `data/books/<key>/shelf.json` and reopens there.
+- `read-time-left` shows "N min left in chapter" in the footer after `#pct` (`#time-left`), from the place at the top of the view or the first text of the page. Edit hides it. The learned pace lands in `data/pace.json`.
 
 ## How to get to it (user POV)
 
@@ -27,6 +28,7 @@ Preconditions:
 - **Next chapter by key.** Run `ctl.sh key Right`. Same check.
 - **Contents rail.** Run `ctl.sh click 'text=Introduction'`, then wait for `#where-title` to read `Introduction`.
 - **Place saved.** After a move, run `ctl.sh keep data/books`. The book's `shelf.json` names the chapter you moved to.
+- **Time left.** Read `#time-left` with `eval`, scroll with `key PageDown` and wait for the text to drop. Press `e` and check `#time-left` is hidden, then `Escape` and check it is back. For pages, pick Auto in Preferences > General and turn with `key Right`. A Chinese book comes from `jadeslip_fixtures::books::long_han`.
 - **Place restored on reopen.** Not drivable yet. Every launch starts with an empty data folder, so reopening on the same data needs a `--data` option in `launch.sh` first. Report this step as skipped, with that reason.
 
 ## Gotchas

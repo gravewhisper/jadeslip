@@ -17,6 +17,7 @@ fn the_edit_machine_and_key_map_pass_in_node() {
             "tests/ui/shelf-model.test.mjs",
             "tests/ui/tokens.test.mjs",
             "tests/ui/word-count.test.mjs",
+            "tests/ui/pace.test.mjs",
             "tests/ui/pages.test.mjs",
             "tests/ui/search-memory-model.test.mjs",
             "tests/ui/cleanup-model.test.mjs",

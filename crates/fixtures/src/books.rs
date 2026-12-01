@@ -175,6 +175,25 @@ fn gbk_book(
     written(package, "encoding", true, true, zip)
 }
 
+pub fn long_han(zip: &mut ZipWriter) -> io::Result<()> {
+    let name = "long-han";
+    let mut package = Package::new(name, "山河 Long");
+    package.items.push(Item::nav(false));
+    let total = 3;
+    for ordinal in 0..total {
+        let label = format!("第{}章 山河", ordinal + 1);
+        let href = format!("Text/c{ordinal:02}.xhtml");
+        package.toc.push(TocNode::link(label.clone(), href.clone()));
+        let mut chapter = spec(name, ordinal, total, Some(label));
+        chapter.filler = Filler::Han;
+        chapter.words = LARGE_WORDS;
+        package
+            .items
+            .push(Item::prose(&format!("c{ordinal:02}"), &href, chapter));
+    }
+    written(package, "encoding", true, false, zip).map(drop)
+}
+
 pub fn gbk_xml(zip: &mut ZipWriter) -> io::Result<Truth> {
     gbk_book(
         "gbk-xml-decl",

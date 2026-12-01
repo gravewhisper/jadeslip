@@ -31,6 +31,7 @@ import { createBack } from './back.js';
 import { placeName, positionText, shortName } from './chapter-number.js';
 import { createShortcuts, paintTips } from './shortcuts.js';
 import { createWordCount } from './word-count.js';
+import { createTimeLeft } from './time-left.js';
 import { createFailureCard } from './failure-card.js';
 import { createUndoBar } from './undo-bar.js';
 import { createCleanup } from './cleanup.js';
@@ -93,6 +94,11 @@ let zoomSum = 0;
 let readoutTimer = null;
 
 const pages = createPages({ scroller, host });
+const timeLeft = createTimeLeft({
+  label: element('time-left'),
+  bodyOf: () => host.shadowRoot?.querySelector('.ss-body') ?? null,
+  chapterNow: () => chapter,
+});
 const undoBar = createUndoBar();
 
 function showNotice(text, isError) {
@@ -113,6 +119,7 @@ function readable(failure) {
 function showFailure(failure) {
   clearChapter(host);
   spelling.cleared();
+  timeLeft.cleared();
   chapter = null;
   showNotice(readable(failure), true);
 }
@@ -365,6 +372,7 @@ function caretPlace() {
 
 function setLook(look, lead = undefined) {
   const editLook = look !== 'read';
+  timeLeft.setEditing(editLook);
   toc.setManaging(editLook);
   focus.showMode(editLook);
   paintTips(editLook ? 'edit' : 'read');
@@ -806,6 +814,7 @@ const places = createPlaces({
     return savePlace(ix, point, writing).catch((failure) => showToast(`Your place could not be saved. ${failure}`));
   },
   onProgress: showProgress,
+  onPlace: timeLeft.placed,
 });
 
 const chapters = createChapters({
@@ -1581,6 +1590,7 @@ async function start() {
   wireEditControls();
   paintTips('read');
   try {
+    void timeLeft.load();
     const [opened] = await Promise.all([firstText(), prefs.load().catch(() => {})]);
     if (opened.state === 'noBook') {
       shelf.show(opened.shelf);

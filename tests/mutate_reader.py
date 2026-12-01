@@ -15,6 +15,9 @@ VIEW = "app/ui/chapter-view.js"
 PREFS = "crates/core/src/prefs.rs"
 SESSION = "app/src/session.rs"
 COMMANDS = "app/src/commands.rs"
+PACE = "app/ui/pace.js"
+TIME_LEFT = "app/ui/time-left.js"
+WORDS = "app/ui/word-count.js"
 READER = "reader"
 ATTACK = "attack"
 
@@ -44,6 +47,21 @@ MUTATIONS = [
     ("a book can hide its chapter", VIEW, "display: block !important; visibility: visible !important; opacity: 1 !important;", "", READER, "the_book_cannot"),
     ("the shell default beats book CSS", VIEW, ":where(.ss-book p) { margin: 0 0 1.05em; }", ".ss-book p { margin: 0 0 1.05em; }", READER, "the_book_cannot"),
     ("dark theme keeps book ink", VIEW, "color: var(--ink) !important; background-color: transparent !important;", "", READER, "the_book_cannot"),
+    ("the pace learns from idle gaps", PACE, "return rate <= FASTEST_PACE && rate >= paceOf(pace) / SLOWER_THAN_SHARE ? { units, minutes } : null;", "return rate <= FASTEST_PACE ? { units, minutes } : null;", None, None),
+    ("the pace learns from jumps", PACE, "return rate <= FASTEST_PACE && rate >= paceOf(pace) / SLOWER_THAN_SHARE ? { units, minutes } : null;", "return rate >= paceOf(pace) / SLOWER_THAN_SHARE ? { units, minutes } : null;", None, None),
+    ("the pace learns across chapters", PACE, "if (!last || last.chapter !== seen.chapter) return null;", "if (!last) return null;", None, None),
+    ("an old pace never fades", PACE, "const keep = 0.5 ** (step.minutes / HALF_LIFE_MINUTES);", "const keep = 1;", None, None),
+    ("japanese reads at the chinese rate", PACE, "return DEFAULT_PACE / (japanese ? JAPANESE_CHARS_PER_MINUTE : CHINESE_CHARS_PER_MINUTE);", "return DEFAULT_PACE / CHINESE_CHARS_PER_MINUTE;", None, None),
+    ("cjk text counts by spaces", WORDS, "} else if (isHan(code) || isKana(code)) {", "} else if (false) {", None, None),
+    ("units between checkpoints jump", WORDS, "return before[k] + (before[k + 1] - before[k]) * share;", "return before[k];", None, None),
+    ("a scroll stop leaves the time left", PLACE, "  function settle() {\n    held = capture();\n    onPlace(held.point);", "  function settle() {\n    held = capture();", READER, "the_time_left_in_the_chapter"),
+    ("the time left counts from the chapter start", TIME_LEFT, "const before = index ? readingAt(index, point) : null;", "const before = index ? 0 : null;", READER, "the_time_left_in_the_chapter"),
+    ("the time left shows in Edit", MAIN, "  timeLeft.setEditing(editLook);\n", "", READER, "the_time_left_in_the_chapter"),
+    ("a saved pace is ignored", TIME_LEFT, "state = { ...state, pace: saved };", "", READER, "a_saved_pace"),
+    ("the pace is never saved", TIME_LEFT, "paceSet(state.pace).catch(() => {});", "", READER, "a_saved_pace"),
+    ("a chinese chapter counts by spaces", WORDS, "} else if (isHan(code) || isKana(code)) {", "} else if (false) {", READER, "a_chinese_chapter"),
+    ("a page turn leaves the time left", PLACE, "    held = capture();\n    onPlace(held.point);\n    queueSave();\n    onProgress();", "    held = capture();\n    queueSave();\n    onProgress();", "pages", "the_time_left_follows"),
+    ("an absurd saved pace is believed", PREFS, ".and_then(ReadingPace::checked)\n", "\n", "core", "a_damaged_or_absurd_pace"),
 ]
 
 
@@ -51,7 +69,7 @@ def build():
     return run("CARGO_TARGET_DIR=target/e2e cargo build --release -p jadeslip --features e2e")
 
 
-NODE = ["tests/ui/keys.test.mjs", "tests/ui/toc-model.test.mjs"]
+NODE = ["tests/ui/keys.test.mjs", "tests/ui/toc-model.test.mjs", "tests/ui/pace.test.mjs", "tests/ui/word-count.test.mjs"]
 
 
 def paths(mutation):

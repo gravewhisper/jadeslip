@@ -196,6 +196,21 @@ The chapter's source XHTML is the truth. An edit splices token-trimmed changes i
 - Below 1100px wide the Contents, Search and Notes panels slide over the text instead of narrowing it. There Contents is a passing overlay, not the saved setting: picking a chapter, Esc or a click on the text closes it, so a narrow launch never opens with the text covered.
 - Edit's toolbar ends with the chapter's word count and Save. Save is a quiet "Saved" check while clean and the accent Save once there are changes. The count runs on entering Edit and 400 ms after typing stops, never in the input path. Fix everywhere lives in the offer bar and the palette, not the toolbar.
 
+## Time left in chapter
+
+- In Read the footer shows "N min left in chapter" after the percentage. Edit hides it. From an hour it reads "1 h 5 min". It never reads 0.
+- It counts what follows the place the reader comes back to: the text at the top of the view in Scroll, the first text of the page in Auto. It updates when a scroll stops, on a page turn and on a jump, never on a scroll event.
+- Words are runs between spaces, as in the word count. Each Han or kana character is one unit and CJK punctuation is none, so a Chinese paragraph is not one word. Hangul is spaced, so it counts in words. A chapter's Han and kana weigh 250/390 of a word, or 250/653 when kana are a tenth of them or more, which marks Japanese.
+- The defaults come from silent reading studies. 250 words a minute is near Brysbaert's 238 for non-fiction and 260 for fiction in English (Journal of Memory and Language 109:104047, 2019, https://doi.org/10.1016/j.jml.2019.104047). Chinese at 390 characters a minute is the same paper's 260 words a minute times its 1.5 characters a word; the paper does not print 390. Japanese at 653 characters a minute is the mean of 200 students reading stories (Kobayashi and Kawashima, ITE Transactions journal 72(10):J154, 2018, https://doi.org/10.3169/itej.72.J154). IReST measured reading aloud only, so it is not used.
+- No real test book is mostly CJK, so the e2e test builds a Chinese book.
+- Each scroll stop, page turn or jump is an event of time, chapter and units before the place. A step between two events teaches the pace only within one chapter, moving forward, within 10 minutes, and between a third of the current estimate and 1,200 words a minute. Anything else is a pause, a jump, a look back or a search. The pace is decayed units over decayed minutes with a half-life of 120 reading minutes, plus 2 minutes at 250 as a prior.
+- The model assumes the reader reads what passes the top of the view at a steady pace within a sitting, and that a step three times slower than expected is a pause, not slow reading.
+- Simulated readers picked it: 400 seeded readers per scenario, true pace lognormal around 238, with pauses, long breaks, jumps, skims, nudges and re-reads, in Scroll and in pages. It beats the 250 default on median and 90th percentile error from the first half minute in every scenario. At 5 minutes of typical scrolling the error is 8.9% median and 22.5% at p90, against 16.2% and 39.3% for the default. A plain ratio, a trimmed mean, a median and a windowed median need 2 to 5 minutes. An EWMA is worst. A fixed idle cap of 30 to 300 seconds did worse than the relative cut.
+- The pace is global. The traces did not settle global against per book. Global wins when a reader's books read alike. A per-book pace pulled toward the global one wins when books differ by 10% or more. How much a real reader's books differ is not in the data.
+- The pace lives in `pace.json` in the data folder as units and minutes, written through a temp file and a rename at most once a minute. It is not in prefs.json, because 0.2.1 drops an unknown field on its next settings save, and several windows writing whole prefs objects could undo each other. A file that is damaged or claims under 30 or over 2,000 words a minute reads as no pace, and writing refuses it.
+- A chapter is indexed once per revision, on its first placing: one walk of its blocks into a checkpoint every 32 units, kept for the last 64 chapters. A place is a binary search and a linear step between two checkpoints.
+- On a copy of the 6,193-chapter serial book, 15 chapters over 12 kB opened and 30 scroll stops in each of 7 main and 6 branch launches, interleaved. The index build is 0 ms median and 3 ms at most. Scroll handlers and the work at a scroll stop stay at 0 ms median and 1 ms at p90 on both. Chapter open to the second frame is 16 ms median on main and 8 ms on the branch, one frame apart, and the cause of that gap is not isolated.
+
 ## Preferences and storage cleanup
 
 - Preferences is a dialog with General, Reading, Spelling, Storage and Shortcuts. The gear in the reader's top bar and on the shelf, the palette's Preferences and Ctrl , open it. Ctrl , opened the Aa panel before, so Aa moved to Ctrl Shift A, which nothing used in Read, Edit or a field. Plain Ctrl A stays select all.
@@ -227,7 +242,7 @@ app/ui/           index.html main ipc chapter-view textmap edit-machine edit-ses
                   replace-model cleanup cleanup-model shelf shelf-model chapters chapters-model
                   palette palette-model marks spelling focus pages place prefs preferences
                   preferences-model revert history draft fix-offer format-pill undo-bar
-                  failure-card chapter-number back shortcuts word-count
+                  failure-card chapter-number back shortcuts word-count pace time-left
 tests/e2e/        real app, attack book, timing
 bench/calibre/    Calibre comparison
 ```

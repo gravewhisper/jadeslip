@@ -270,6 +270,16 @@ const UI_FILES: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../ui/keys.js"),
     ),
+    (
+        "pace.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../ui/pace.js"),
+    ),
+    (
+        "time-left.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../ui/time-left.js"),
+    ),
     font!("literata-latin-400-normal"),
     font!("literata-latin-400-italic"),
     font!("literata-latin-600-normal"),

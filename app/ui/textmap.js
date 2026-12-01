@@ -1,3 +1,5 @@
+import { createReadingCount, readingBefore } from './word-count.js';
+
 const SKIPPED = new Set(['img', 'image', 'svg', 'math', 'video', 'audio', 'canvas', 'picture']);
 
 export function walkBlock(block, onText, onBreak) {
@@ -177,6 +179,30 @@ function pointOf(root, node, offset) {
   const block = start?.closest('[data-ss-b]');
   if (!block || !root.contains(block)) return null;
   return { block: Number(block.getAttribute('data-ss-b')), offset_u16: unitsBefore(block, node, offset) };
+}
+
+export function readingIndex(root) {
+  const count = createReadingCount();
+  const starts = new Map();
+  let position = 0;
+  for (const block of blocksOf(root)) {
+    starts.set(Number(block.getAttribute('data-ss-b')), position);
+    count.gap();
+    walkBlock(block, (text) => {
+      count.text(text, position);
+      position += text.length;
+    }, () => {
+      count.gap();
+      position += 1;
+    });
+  }
+  return { starts, ...count.done(position) };
+}
+
+export function readingAt(index, point) {
+  if (!point) return 0;
+  const start = index.starts.get(point.block);
+  return start === undefined ? null : readingBefore(index, start + point.offset_u16);
 }
 
 export function selectedRange(shadow) {

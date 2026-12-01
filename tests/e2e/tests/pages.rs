@@ -41,6 +41,7 @@ const INSTALL: &str = r"(async()=>{
     contents: getComputedStyle(element('contents-rail')).display !== 'none',
     toast: element('toast').hidden ? '' : element('toast').textContent,
     top: element('scroller').scrollTop,
+    left: element('time-left').hidden ? '' : element('time-left').textContent,
   });
   window.__textAt = (x, from, to) => {
     for (let y = from + 1; y < to; y += 3) {
@@ -54,6 +55,16 @@ const INSTALL: &str = r"(async()=>{
     return null;
   };
   window.__first = () => { const a = window.__area(); return window.__textAt(a.left + 2, a.top, a.bottom); };
+  window.__wordsLeft = (point) => {
+    const words = (text) => (text.match(/\S+/g) || []).length;
+    let count = 0;
+    for (const block of body().querySelectorAll('[data-ss-b]')) {
+      const ix = Number(block.getAttribute('data-ss-b'));
+      if (ix > point.block) count += words(block.textContent);
+      else if (ix === point.block) count += words(block.textContent.slice(point.units));
+    }
+    return count;
+  };
   window.__rectOf = (point) => {
     const block = body().querySelector(`[data-ss-b='${point.block}']`);
     const at = window.__map.pointAt(block, point.units);
@@ -1243,5 +1254,69 @@ fn enter_and_f3_walk_regex_matches_across_pages_and_chapters_in_focus() {
         ),
         "the arrow key turning the page off the field",
     );
+    app.close();
+}
+
+fn minutes_in(label: &str) -> f64 {
+    let words: Vec<&str> = label.split(' ').collect();
+    match words.as_slice() {
+        [minutes, "min", "left", "in", "chapter"] => minutes.parse().unwrap(),
+        _ => panic!("not minutes left: {label:?}"),
+    }
+}
+
+fn minutes_match_the_page(app: &mut App, what: &str) -> f64 {
+    let point = first(app);
+    let words = app
+        .js(&format!("window.__wordsLeft({point})"))
+        .as_f64()
+        .unwrap();
+    let shown = minutes_in(pg(app)["left"].as_str().unwrap());
+    assert!(
+        (shown - (words / 250.0).round().max(1.0)).abs() <= 1.0,
+        "{what}: shows {shown} min for {words} words left"
+    );
+    shown
+}
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh pages, headless output"]
+fn the_time_left_follows_page_turns_and_hides_in_edit() {
+    let book = web_novel();
+    let ix = long_chapters(&book)[4];
+    let data = fresh_data("time-left");
+    let mut app = App::launch_with_data(&book, &data);
+    ready(&mut app);
+    auto_one_page(&mut app);
+    go(&mut app, ix);
+    let start = wait_pg(
+        &mut app,
+        "v.label.startsWith('Page 1 of ') && v.left !== ''",
+        "the first page with its time left",
+    );
+    let total = label_total(&start);
+    assert!(total >= 6, "{start}");
+    let first_minutes = minutes_match_the_page(&mut app, "page 1");
+    let middle = total / 2;
+    for _ in 1..middle {
+        app.key(KEY_RIGHT);
+    }
+    let shown = wait_label(&mut app, &format!("Page {middle} of {total}"));
+    let middle_minutes = minutes_match_the_page(&mut app, "the middle page");
+    assert!(middle_minutes < first_minutes, "{start} then {shown}");
+    app.key(KEY_E);
+    let editing = wait_pg(&mut app, "v.mode === 'edit'", "Edit");
+    assert_eq!(editing["left"], "", "no time left while editing");
+    app.key(KEY_ESCAPE);
+    wait_pg(
+        &mut app,
+        "v.mode === 'read' && v.paged && v.left !== ''",
+        "page mode with its time left",
+    );
+    assert_eq!(
+        minutes_match_the_page(&mut app, "after Edit"),
+        middle_minutes
+    );
+    println!("{total} pages: {first_minutes} min on page 1, {middle_minutes} min on page {middle}");
     app.close();
 }
