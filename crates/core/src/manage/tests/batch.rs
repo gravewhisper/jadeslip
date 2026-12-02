@@ -262,14 +262,14 @@ fn pick_batch(reader: &Reader, rng: &mut Rng, pick: Pick) -> Vec<ChapterIx> {
                     end += 1;
                 }
                 let keep_parent = rng.below(3) == 0;
-                for inner in at..end {
-                    if inner == at && keep_parent {
+                for (offset, row) in shape.rows[at..end].iter().enumerate() {
+                    if offset == 0 && keep_parent {
                         continue;
                     }
-                    if inner != at && rng.below(3) == 0 {
+                    if offset != 0 && rng.below(3) == 0 {
                         continue;
                     }
-                    picked.extend(shape.rows[inner]);
+                    picked.extend(row.iter().copied());
                 }
             }
             if picked.is_empty() {
