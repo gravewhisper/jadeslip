@@ -643,10 +643,15 @@ fn a_late_reply_does_not_repaint_an_edited_block() {
 }
 
 fn click_id(app: &mut App, id: &str) {
-    let at = app.js(&format!(
-        "(()=>{{const box=document.getElementById({}).getBoundingClientRect();return {{x:box.left+box.width/2,y:box.top+box.height/2}}}})()",
+    let find = format!(
+        "(()=>{{const box=document.getElementById({}).getBoundingClientRect();return box.width&&box.height?{{x:box.left+box.width/2,y:box.top+box.height/2}}:null}})()",
         json!(id)
-    ));
+    );
+    let mut at = Value::Null;
+    wait_until(app, &format!("{id} shows"), |app| {
+        at = app.js(&find);
+        at != Value::Null
+    });
     let (x, y) = point(&at);
     app.click(x, y);
 }
