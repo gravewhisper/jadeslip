@@ -2844,10 +2844,19 @@ fn editing_details_from_the_shelf_writes_the_book_and_the_shelf_follows_at_once(
     let after = details_view(&mut app);
     assert_eq!(after["open"], json!(false));
     assert_eq!(after["shelfTitle"], json!("Edited Title"));
-    assert_eq!(after["shelfAuthor"], json!("Edited Author and Second Author"));
-    assert_eq!(after["shelfAuthorTitle"], json!("Edited Author and Second Author"));
+    assert_eq!(
+        after["shelfAuthor"],
+        json!("Edited Author and Second Author")
+    );
+    assert_eq!(
+        after["shelfAuthorTitle"],
+        json!("Edited Author and Second Author")
+    );
     assert_eq!(after["rowAuthor"], json!("Edited Author and Second Author"));
-    assert_eq!(after["rowAuthorTitle"], json!("Edited Author and Second Author"));
+    assert_eq!(
+        after["rowAuthorTitle"],
+        json!("Edited Author and Second Author")
+    );
     assert_eq!(
         book_titled(&mut app, "Edited Title")["focused"],
         json!(true),
