@@ -159,28 +159,28 @@ fn crude_text(raw: &str) -> (String, Vec<String>) {
             .take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
             .collect();
         let lower = name.to_ascii_lowercase();
-        let local = lower.rsplit(':').next().unwrap_or("");
+        let local = lower.rsplit(':').next().expect("a last part");
         let prefixed = lower.contains(':') && !local.is_empty() && !lower.starts_with(':');
-        let end = rest.find('>');
-        let tag_like = name.chars().next().is_some_and(char::is_alphabetic)
-            && end.is_some_and(|end| !rest[1..end].contains('<'));
-        if !tag_like {
+        let tag_like = |&end: &usize| {
+            name.chars().next().is_some_and(char::is_alphabetic) && !rest[1..end].contains('<')
+        };
+        let Some(end) = rest.find('>').filter(tag_like) else {
             text.push('<');
             at = lt + 1;
             continue;
-        }
-        let self_closed = end.is_some_and(|end| rest[..end].ends_with('/'));
+        };
+        let self_closed = rest[..end].ends_with('/');
         if !closing && !self_closed && HIDDEN.contains(&local) {
             let end = format!("</{lower}");
             at = find_ci(raw, lt + 1, &end).map_or(raw.len(), |i| i + end.len());
             continue;
         }
         if prefixed || known.contains(&lower.as_str()) {
-            at = lt + end.unwrap_or(0) + 1;
+            at = lt + end + 1;
             continue;
         }
         if !closing {
-            unknown.push(rest[..end.unwrap_or(0) + 1].to_owned());
+            unknown.push(rest[..end + 1].to_owned());
         }
         text.push('<');
         at = lt + 1;
@@ -245,8 +245,16 @@ fn scan(path: &Path, row: &mut Row) {
                 continue;
             }
         }
-        let Ok(Extracted::Document(bytes)) = reader.extract(chapter.ix) else {
-            continue;
+        let bytes = match reader.extract(chapter.ix) {
+            Ok(Extracted::Document(bytes)) => bytes,
+            Ok(Extracted::Image { .. }) => continue,
+            Err(error) => {
+                row.render_failed += 1;
+                if row.first_failure.is_empty() {
+                    row.first_failure = format!("{href}: extract: {}", error.user_message());
+                }
+                continue;
+            }
         };
         let utf16 = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
         if !utf16 && std::str::from_utf8(&bytes).is_err() {
@@ -281,14 +289,11 @@ fn scan(path: &Path, row: &mut Row) {
     row.total_ms = started.elapsed().as_millis();
 }
 
-fn epubs(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
+fn epubs(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
         if path.is_dir() {
-            epubs(&path, out);
+            epubs(&path, out)?;
         } else if path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("epub"))
@@ -296,10 +301,11 @@ fn epubs(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+    Ok(())
 }
 
 fn source_of(root: &Path, path: &Path) -> String {
-    let rel = path.strip_prefix(root).unwrap_or(path);
+    let rel = path.strip_prefix(root).expect("a path under its root");
     let mut parts = rel.components();
     match (parts.next(), parts.next()) {
         (Some(first), Some(_)) => first.as_os_str().to_string_lossy().into_owned(),
@@ -371,7 +377,10 @@ fn main() {
     for folder in &args[1..] {
         let root = PathBuf::from(folder);
         let mut found = Vec::new();
-        epubs(&root, &mut found);
+        if let Err(error) = epubs(&root, &mut found) {
+            eprintln!("could not read {folder}: {error}");
+            std::process::exit(1);
+        }
         books.extend(
             found
                 .into_iter()
@@ -399,12 +408,12 @@ fn main() {
                         row.message = PANIC.with(|p| p.borrow().clone());
                     }
                     eprintln!("{}\t{}", row.status, row.file);
-                    done.lock().unwrap_or_else(|e| e.into_inner()).push(row);
+                    done.lock().unwrap().push(row);
                 }
             });
         }
     });
-    let mut rows = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    let mut rows = done.into_inner().unwrap();
     rows.sort_by(|a, b| a.file.cmp(&b.file));
     let mut tsv = format!("{COLUMNS}\n");
     for row in &rows {
@@ -418,5 +427,8 @@ fn main() {
         eprintln!("could not write {}: {error}", args[0]);
         std::process::exit(1);
     }
-    std::io::stdout().write_all(report.as_bytes()).ok();
+    if let Err(error) = std::io::stdout().write_all(report.as_bytes()) {
+        eprintln!("could not print the summary: {error}");
+        std::process::exit(1);
+    }
 }
