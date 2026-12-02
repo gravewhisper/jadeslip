@@ -96,6 +96,8 @@ pub fn shelf(session: State<'_, Session>) -> Vec<ShelfRow> {
 
 #[tauri::command(async)]
 pub fn fill_covers(session: State<'_, Session>) -> Result<usize, String> {
+    #[cfg(feature = "e2e")]
+    crate::e2e::cover_delay();
     guarded(|| Ok(session.library()?.fill_covers()))
 }
 

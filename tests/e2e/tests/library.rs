@@ -757,6 +757,41 @@ fn an_own_book_continues_writing_and_reads_it() {
 
 #[test]
 #[ignore = "real app: tests/e2e/headless.sh"]
+fn a_cover_filling_in_while_the_button_is_held_keeps_the_click() {
+    let dir = dir_for("coverheld");
+    let data = dir.join("data");
+    let covered = copy_of("cover-epub3", &dir, "covered.epub");
+    let slow = [("JADESLIP_E2E_COVER_DELAY_MS", Path::new("4000"))];
+    let mut first = App::launch_with_data_env(None, &data, &slow);
+    first.wait_first_text();
+    first.op(&json!({"op": "drop_paths", "paths": [&covered]}));
+    wait_until(&mut first, "the book on the shelf", |_| {
+        shelf_records(&data).len() == 1
+    });
+    first.close();
+    assert!(
+        shelf_records(&data)[0]["cover"].is_null(),
+        "the cover is not read yet"
+    );
+
+    let mut app = App::launch_with_data_env(None, &data, &slow);
+    app.wait_first_text();
+    install(&mut app);
+    let cover_shown = |app: &mut App| {
+        app.js("Boolean(document.querySelector('#hero .cover img'))") == json!(true)
+    };
+    let spot = app.js("window.__box('hero-go')");
+    assert!(!cover_shown(&mut app), "the cover fills in later");
+    app.op(&json!({"op": "press", "x": spot["x"], "y": spot["y"]}));
+    wait_until(&mut app, "the cover to fill in while pressed", cover_shown);
+    app.op(&json!({"op": "release", "x": spot["x"], "y": spot["y"]}));
+    wait_reader(&mut app);
+    app.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
 fn open_reads_in_place_and_add_copies_into_the_library() {
     let dir = dir_for("open");
     let data = dir.join("data");

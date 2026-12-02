@@ -137,13 +137,21 @@ pub fn injected_apply_failure() -> Option<String> {
         .then(|| "This save failed its final check, so the book was not changed.".to_owned())
 }
 
-pub fn spell_delay() {
-    if let Some(millis) = std::env::var("JADESLIP_E2E_SPELL_DELAY_MS")
+fn delay_from(name: &str) {
+    if let Some(millis) = std::env::var(name)
         .ok()
         .and_then(|value| value.parse().ok())
     {
         std::thread::sleep(Duration::from_millis(millis));
     }
+}
+
+pub fn spell_delay() {
+    delay_from("JADESLIP_E2E_SPELL_DELAY_MS");
+}
+
+pub fn cover_delay() {
+    delay_from("JADESLIP_E2E_COVER_DELAY_MS");
 }
 
 pub fn clock_ahead_ms() -> u64 {
