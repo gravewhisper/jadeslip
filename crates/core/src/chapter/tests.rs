@@ -153,7 +153,8 @@ fn decoding_follows_bom_then_declaration_then_meta_then_utf8() {
         name(b"<?xml version='1.0' encoding='UTF-16'?><a/>"),
         "utf8 bom=false"
     );
-    assert_eq!(name(b"<a>\xFF</a>"), "UTF-8");
+    assert_eq!(name(b"<a>\xFF</a>"), "windows-1252");
+    assert_eq!(name(b"<a>\xC3\xA9\xC3\xA9\xFF</a>"), "UTF-8");
 }
 
 #[test]
@@ -165,16 +166,17 @@ fn a_declared_encoding_that_fails_loses_to_valid_utf8() {
     assert!(matches!(encoding, SourceEncoding::Utf8 { bom: false }));
     assert!(source.contains('\u{e9}'));
 
-    let raw = b"<?xml version='1.0' encoding='ISO-2022-JP'?><a>\xFF</a>".to_vec();
+    let raw = b"<?xml version='1.0' encoding='GBK'?><a>\xB4\xBA\xB4\xBA\xFF</a>".to_vec();
     let (source, encoding) = decode_source(raw);
     assert!(matches!(
         encoding,
         SourceEncoding::Other {
-            encoding: "ISO-2022-JP",
+            encoding: "GBK",
+            detected: false,
             ..
         }
     ));
-    assert!(source.contains('\u{FFFD}'));
+    assert!(source.contains("\u{6625}\u{6625}\u{FFFD}"));
 }
 
 #[test]

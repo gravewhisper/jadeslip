@@ -15,6 +15,7 @@ pub(crate) enum SourceEncoding {
     Other {
         encoding: &'static str,
         raw: Vec<u8>,
+        detected: bool,
     },
 }
 
@@ -150,10 +151,11 @@ pub(crate) fn decode_source(raw: Vec<u8>) -> (String, SourceEncoding) {
                     SourceEncoding::Other {
                         encoding: encoding.name(),
                         raw,
+                        detected: false,
                     },
                 ),
                 None if std::str::from_utf8(&raw).is_ok() => decode_utf8(raw, false),
-                None => decode_with(encoding, 0, raw),
+                None => decode_or_detect(encoding, raw),
             }
         }
         None => decode_utf8(raw, false),
@@ -168,7 +170,10 @@ fn decode_utf8(raw: Vec<u8>, bom: bool) -> (String, SourceEncoding) {
         let source = String::from_utf8(bytes).expect("validated just above");
         return (source, SourceEncoding::Utf8 { bom });
     }
-    decode_with(encoding_rs::UTF_8, skip, raw)
+    if bom {
+        return decode_with(encoding_rs::UTF_8, skip, raw);
+    }
+    decode_or_detect(encoding_rs::UTF_8, raw)
 }
 
 fn decode_with(encoding: &'static Encoding, skip: usize, raw: Vec<u8>) -> (String, SourceEncoding) {
@@ -179,8 +184,47 @@ fn decode_with(encoding: &'static Encoding, skip: usize, raw: Vec<u8>) -> (Strin
         SourceEncoding::Other {
             encoding: encoding.name(),
             raw,
+            detected: false,
         },
     )
+}
+
+fn decode_or_detect(expected: &'static Encoding, raw: Vec<u8>) -> (String, SourceEncoding) {
+    let (decoded, _) = expected.decode_without_bom_handling(&raw);
+    let non_ascii = decoded.chars().filter(|ch| !ch.is_ascii());
+    let lost = non_ascii
+        .clone()
+        .filter(|&ch| ch == char::REPLACEMENT_CHARACTER)
+        .count();
+    let read = non_ascii.count() - lost;
+    if lost >= read
+        && let Some((encoding, source)) = detect(&raw)
+    {
+        return (
+            source,
+            SourceEncoding::Other {
+                encoding: encoding.name(),
+                raw,
+                detected: true,
+            },
+        );
+    }
+    (
+        decoded.into_owned(),
+        SourceEncoding::Other {
+            encoding: expected.name(),
+            raw,
+            detected: false,
+        },
+    )
+}
+
+fn detect(raw: &[u8]) -> Option<(&'static Encoding, String)> {
+    let mut detector = chardetng::EncodingDetector::new();
+    detector.feed(raw, true);
+    let guess = detector.guess(None, false);
+    let source = guess.decode_without_bom_handling_and_without_replacement(raw)?;
+    Some((guess, source.into_owned()))
 }
 
 pub(crate) fn decode_and_model(raw: Vec<u8>, limits: &Limits) -> Result<ChapterModel, Error> {

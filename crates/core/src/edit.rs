@@ -771,11 +771,19 @@ pub(crate) fn finish_bytes(model: &ChapterModel, edits: Vec<SourceEdit>) -> (Vec
             bytes.extend_from_slice(spliced.as_bytes());
             (bytes, warnings)
         }
-        SourceEncoding::Other { encoding, raw } => {
+        SourceEncoding::Other {
+            encoding,
+            raw,
+            detected,
+        } => {
             let codec = Encoding::for_label_no_replacement(encoding.as_bytes())
                 .unwrap_or(encoding_rs::UTF_8);
             let utf16 = codec == encoding_rs::UTF_16LE || codec == encoding_rs::UTF_16BE;
-            if !utf16 && codec != encoding_rs::UTF_8 && round_trips(codec, raw, &model.source) {
+            if !detected
+                && !utf16
+                && codec != encoding_rs::UTF_8
+                && round_trips(codec, raw, &model.source)
+            {
                 let spliced = splice(&model.source, edits);
                 let (encoded, _, _) = codec.encode(&spliced);
                 return (encoded.into_owned(), warnings);
@@ -796,9 +804,15 @@ pub(crate) fn finish_bytes(model: &ChapterModel, edits: Vec<SourceEdit>) -> (Vec
                     .any(|declared| declared.span == edit.span)
             });
             converted.append(&mut declarations);
-            warnings.push(format!(
-                "This chapter was stored as {encoding} and could not be kept in that encoding, so this save converted it to UTF-8."
-            ));
+            warnings.push(if *detected {
+                format!(
+                    "This chapter was stored as {encoding} without saying so, so this save converted it to UTF-8."
+                )
+            } else {
+                format!(
+                    "This chapter was stored as {encoding} and could not be kept in that encoding, so this save converted it to UTF-8."
+                )
+            });
             let spliced = splice(&model.source, converted);
             (spliced.into_bytes(), warnings)
         }
