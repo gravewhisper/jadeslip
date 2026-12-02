@@ -438,7 +438,9 @@ pub fn book_response(
 #[cfg(test)]
 mod tests {
     use super::{RESOURCE_CSP, UI_CSP, UI_FILES, cover_response, ui_response};
-    use jadeslip_core::{BookKey, Library, LibraryConfig, Prefs, Rgb, Theme, derive, key_hex};
+    use jadeslip_core::{
+        BookKey, Library, LibraryConfig, PAIRS, Prefs, Rgb, Theme, contrast, derive, key_hex,
+    };
     use tauri::http::{Request, Uri};
 
     fn get(url: &str) -> tauri::http::Response<std::borrow::Cow<'static, [u8]>> {
@@ -508,6 +510,30 @@ mod tests {
             ..prefs
         });
         assert!(!sepia.contains("--bg:"));
+    }
+
+    #[test]
+    fn every_built_in_theme_meets_every_chrome_pair() {
+        let (.., bytes) = UI_FILES
+            .iter()
+            .find(|(name, ..)| *name == "app.css")
+            .unwrap();
+        let css = std::str::from_utf8(bytes).unwrap();
+        for theme in ["dark", "light", "sepia"] {
+            let open = format!("\n.{theme}{{");
+            let start = css.find(&open).unwrap() + open.len();
+            let body = &css[start..start + css[start..].find('}').unwrap()];
+            let colour = |name: &str| {
+                body.split(';')
+                    .find_map(|item| item.strip_prefix(&format!("--{name}:")))
+                    .and_then(Rgb::parse)
+                    .unwrap_or_else(|| panic!("{theme} has no --{name}"))
+            };
+            for &(fore, back, min) in PAIRS {
+                let ratio = contrast(colour(fore), colour(back));
+                assert!(ratio >= min, "{theme} {fore} on {back}: {ratio:.2} < {min}");
+            }
+        }
     }
 
     #[test]
