@@ -185,6 +185,10 @@ fn bracketed_words_are_text_only_where_a_damaged_document_has_a_known_root() {
         "<html><p>&lt;Stop&gt; <svg><linearGradient><stop/></linearGradient><STOP/><o:Template/></svg></html>"
     );
     assert_eq!(
+        fixed("<html><p><Style>p{color:red}</sTyLe><ScRiPt>alert(1)</sCrIpT></p></html>"),
+        "<html><p><Style>p{color:red}</Style><ScRiPt>alert(1)</ScRiPt></p></html>"
+    );
+    assert_eq!(
         trace("<html><p><img src=x\n</p><p>a</html>").0,
         "<html><p><img src=x <= p=/></p><p>a</p></html>"
     );
