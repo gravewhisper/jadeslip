@@ -8,7 +8,7 @@ usage: scripts/verify.sh [--base <ref>] <mode> [args...]
 modes:
   quick                      toolchain matches CI, fixtures, cargo test, clippy
                              (plain and e2e builds),
-                             comment check, attribution check
+                             comment check, stale mutation check, attribution check
   full                       quick, then every GUI e2e suite one by one, then leftovers
   e2e <suite...> [-- <filter...>]
                              fixtures, the named e2e suites through tests/e2e/run.sh,
@@ -203,6 +203,13 @@ check_comments() {
     return "$code"
 }
 
+check_mutations() {
+    logged "$STEP_LOG" python3 tests/check_mutations.py
+    local code=$?
+    STEP_DETAIL="$(grep -o '[0-9]* stale' "$STEP_LOG" | awk '{n+=$1} END {print n+0}') stale entries over $(grep -c ' stale of ' "$STEP_LOG") runners"
+    return "$code"
+}
+
 check_attribution() {
     local base=$BASE commit hits=0 count lines
     if [ -z "$base" ]; then
@@ -338,6 +345,7 @@ run_quick() {
     step clippy check_clippy
     step clippy-e2e check_clippy_e2e
     step comments check_comments
+    step mutations check_mutations
     step attribution check_attribution
 }
 
