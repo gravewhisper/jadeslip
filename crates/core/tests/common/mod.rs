@@ -37,6 +37,21 @@ pub fn truth(book: &str) -> Value {
         .expect("truth parses")
 }
 
+pub const SYSTEM_LINES: &[&str] = &[
+    "<Title Earned: Slayer> You feel stronger.",
+    "<Select a class> Warrior, Mage or Rogue.",
+    "<Search complete> Nothing found.",
+    "<Stop> Do not proceed.",
+    "<Text> appears in the air.",
+    "<Status Window> STR 10.",
+    "<Quest: Find the Sword> Accepted.",
+    "<Warning! HP low> Retreat.",
+    "<Skill Acquired> Dash.",
+    "<Level 5> reached.",
+    "<Time Limit 10 min> starts now.",
+    "<Mark of the Beast> glows.",
+];
+
 pub fn defect_chapter(book: &str, defect: &str) -> u32 {
     let truth = truth(book);
     let row = truth["spine"]

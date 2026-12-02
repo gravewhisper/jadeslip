@@ -1,6 +1,6 @@
 mod common;
 
-use common::{books, defect_chapter, fixture, truth};
+use common::{SYSTEM_LINES, books, defect_chapter, fixture, truth};
 use serde_json::Value;
 use jadeslip_core::{ChapterIx, ChapterRow, DEFAULT_LIMITS, Error, Extracted, Reader};
 use std::fs::File;
@@ -372,11 +372,21 @@ fn bracketed_system_text_in_a_damaged_chapter_reads_as_text_beside_real_tags() {
         "[System] <Level Up!> You gained 3 points.",
         "<Skill: Fireball Lv.2> acquired.",
         "<I won!>",
-    ] {
+    ]
+    .iter()
+    .chain(SYSTEM_LINES)
+    {
         assert!(text.as_str().contains(shown), "{shown:?} is missing");
     }
     assert!(!text.as_str().contains("<i>"));
     let rendered = reader.render(chapter).unwrap();
+    for escaped in [
+        "&lt;Select a class&gt; Warrior, Mage or Rogue.",
+        "&lt;Stop&gt; Do not proceed.",
+        "&lt;Mark of the Beast&gt; glows.",
+    ] {
+        assert!(rendered.xhtml.contains(escaped), "{escaped:?} is missing");
+    }
     assert!(
         rendered
             .xhtml

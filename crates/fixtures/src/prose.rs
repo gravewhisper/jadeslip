@@ -101,6 +101,18 @@ impl Defect {
                 (None, "<Skill: Fireball Lv.2> acquired."),
                 (None, "<I won!>"),
                 (None, "<i>hold</i>"),
+                (None, "<Title Earned: Slayer> You feel stronger."),
+                (None, "<Select a class> Warrior, Mage or Rogue."),
+                (None, "<Search complete> Nothing found."),
+                (None, "<Stop> Do not proceed."),
+                (None, "<Text> appears in the air."),
+                (None, "<Status Window> STR 10."),
+                (None, "<Quest: Find the Sword> Accepted."),
+                (None, "<Warning! HP low> Retreat."),
+                (None, "<Skill Acquired> Dash."),
+                (None, "<Level 5> reached."),
+                (None, "<Time Limit 10 min> starts now."),
+                (None, "<Mark of the Beast> glows."),
             ],
         }
     }

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{books, defect_chapter, fixture, scratch, tiny_book, truth};
+use common::{SYSTEM_LINES, books, defect_chapter, fixture, scratch, tiny_book, truth};
 use jadeslip_core::{
     BlockChange, BlockEdits, BlockIx, Book, CancelToken, Case, ChapterIx, ChapterRev,
     DEFAULT_LIMITS, Hit, Query, Reader, SearchEnd, SearchEvent, SearchOptions, SearchScope,
@@ -157,7 +157,10 @@ fn literal_counts_match_planted_truth_in_the_large_books() {
 fn bracketed_system_text_in_a_damaged_chapter_is_found() {
     let book = open_book(&fixture("malformed-markup"), "bracketed");
     let chapter = defect_chapter("malformed-markup", "bracketed-text");
-    for text in ["<Level Up!>", "<Skill: Fireball Lv.2>", "<I won!>"] {
+    for text in ["<Level Up!>", "<Skill: Fireball Lv.2>", "<I won!>"]
+        .iter()
+        .chain(SYSTEM_LINES)
+    {
         let (seen, _) = run(&book, &literal(text, Case::Sensitive, false), &plenty());
         assert_eq!(seen.counts(), BTreeMap::from([(chapter, 1)]), "{text}");
     }

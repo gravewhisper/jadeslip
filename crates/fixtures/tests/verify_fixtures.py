@@ -14,6 +14,7 @@ MIB = 1 << 20
 BLOCK = {"p", "div", "h1", "h2", "h3", "ul", "ol", "li", "table", "tr", "td", "blockquote", "section", "pre"}
 NON_RENDERED = {"script", "style", "head", "title", "template"}
 WS = re.compile(r"[ \t\n\r\f]+")
+TAG_NAME = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9]*)")
 PACKAGE_NS = "{http://www.idpf.org/2007/opf}"
 XHTML_NS = "{http://www.w3.org/1999/xhtml}"
 NCX_NS = "{http://www.daisy.org/z3986/2005/ncx/}"
@@ -99,12 +100,21 @@ def is_well_formed(raw, encoding):
         return False
 
 
+def mixed_case_as_text(match):
+    name = match.group(2)
+    return match.group(0) if name.islower() or name.isupper() else "&lt;" + match.group(1) + name
+
+
 def scan_chapter(job):
     path, name, encoding, terms, want_shape = job
     with zipfile.ZipFile(path) as archive:
         raw = archive.read(name)
+    well_formed = is_well_formed(raw, encoding)
+    source = decode(raw, encoding)
+    if not well_formed:
+        source = TAG_NAME.sub(mixed_case_as_text, source)
     parser = Visible()
-    parser.feed(decode(raw, encoding))
+    parser.feed(source)
     parser.close()
     text = parser.text()
     lowered = text.lower()
@@ -115,7 +125,7 @@ def scan_chapter(job):
         "exact": exact,
         "folded": folded,
         "words": len(text.split()),
-        "well_formed": is_well_formed(raw, encoding),
+        "well_formed": well_formed,
         "shape_ok": shape_ok(raw, encoding, want_shape),
     }
 

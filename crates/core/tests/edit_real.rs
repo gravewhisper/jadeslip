@@ -389,8 +389,15 @@ fn saving_a_damaged_chapter_writes_its_bracketed_system_text_escaped() {
     ] {
         assert!(raw.contains(escaped), "{escaped:?} is missing");
     }
+    for line in common::SYSTEM_LINES {
+        let escaped = line.replace('<', "&lt;").replace('>', "&gt;");
+        assert!(raw.contains(&escaped), "{escaped:?} is missing");
+    }
     let text = book.read().visible_text(ix).unwrap();
     assert!(text.as_str().contains("<Skill: Fireball Lv.2> acquired."));
+    for line in common::SYSTEM_LINES {
+        assert!(text.as_str().contains(line), "{line:?} is missing");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
