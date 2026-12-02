@@ -1,5 +1,5 @@
 import {
-  SORTS, bookLabel, cardOf, lookOf, menuOf, movingText, openedText, recentOf, removalText, shelfView, sizeText, sortOf, statusText, stepIndex, tabCounts,
+  SORTS, bookLabel, cardOf, lookOf, menuOf, movingText, namesText, openedText, recentOf, removalText, shelfView, sizeText, sortOf, statusText, stepIndex, tabCounts,
 } from './shelf-model.js';
 import { exportShelfCopy, fillCovers, libraryMoving, removalInfo, removeBook, revealShelfBook, setOwn } from './ipc.js';
 
@@ -235,7 +235,10 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
     row.setAttribute('aria-current', String(book.key === chosen));
     const first = make('span', 'td tdtitle');
     const names = make('span', 'names');
-    names.append(make('span', 'rt', book.title), make('span', book.author ? 'ru' : 'ru faint', book.author ?? 'No author in file'));
+    const authors = namesText(book.authors);
+    const byline = make('span', authors ? 'ru' : 'ru faint', authors || 'No author in file');
+    if (authors) byline.title = authors;
+    names.append(make('span', 'rt', book.title), byline);
     first.append(coverOf(book, true), names);
     const progress = make('span', 'td');
     if (card.state === 'reading') progress.append(progressBar(card.progress));
@@ -266,7 +269,9 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
     element('detail-cover').replaceWith(Object.assign(coverOf(book, false), { id: 'detail-cover' }));
     element('detail-kicker').textContent = card.kicker;
     element('detail-title').textContent = book.title;
-    element('detail-author').textContent = book.author ?? '';
+    const authors = namesText(book.authors);
+    element('detail-author').textContent = authors;
+    element('detail-author').title = authors;
     element('detail-line').textContent = card.line;
     element('detail-quote').textContent = card.passage;
     element('detail-quote').hidden = card.passage === '';

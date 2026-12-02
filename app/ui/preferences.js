@@ -4,7 +4,7 @@ import {
 } from './preferences-model.js';
 import { FONTS, FONT_RANGE, PRESETS, isPreset } from './prefs.js';
 import { MIN_TEXT_CONTRAST, THEMES, hexColour, lowText, ratioText } from './theme-model.js';
-import { sizeText } from './shelf-model.js';
+import { namesText, sizeText } from './shelf-model.js';
 import { sheetRows } from './shortcuts.js';
 import { languageName } from './spelling.js';
 
@@ -106,7 +106,7 @@ export function createPreferences({ prefs, showToast, onClosed }) {
     const cell = make('div', 'pbook');
     cell.setAttribute('role', 'cell');
     cell.append(make('span', 'ptitle', book.title));
-    const notes = [book.author, book.onShelf ? null : 'Not on the shelf', book.open ? 'Open now' : null].filter(Boolean);
+    const notes = [namesText(book.authors), book.onShelf ? null : 'Not on the shelf', book.open ? 'Open now' : null].filter(Boolean);
     if (notes.length > 0) cell.append(make('span', 'pnote', notes.join(', ')));
     if (book.backup > 0) {
       const drop = make('button', 'btn small line', 'Delete original backup');

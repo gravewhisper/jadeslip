@@ -2549,7 +2549,7 @@ fn managed_library_screenshots() {
             let reader = jadeslip_core::Reader::open(fs::File::open(path).unwrap(), jadeslip_core::Limits::default()).unwrap();
             let summary = reader.summary();
             (jadeslip_core::key_hex(key), json!({
-                "path": path, "title": summary.title, "author": summary.author,
+                "path": path, "title": summary.title, "author": summary.authors.first(),
                 "inflated_spine_bytes": summary.inflated_spine_bytes, "linear_chapters": summary.linear_chapters,
                 "own": false, "read_point": null, "write_point": null, "added_at": at, "touched_at": at,
             }))
@@ -2633,6 +2633,9 @@ const DETAILS_VIEW: &str = r"(()=>{
     docTitle: document.title,
     shelfTitle: element('detail-title').textContent,
     shelfAuthor: element('detail-author').textContent,
+    shelfAuthorTitle: element('detail-author').title,
+    rowAuthor: document.querySelector('.trow.sel .ru')?.textContent ?? '',
+    rowAuthorTitle: document.querySelector('.trow.sel .ru')?.title ?? '',
     shelfSrc: shelfImg?.getAttribute('src') ?? '',
     shelfWidth: shelfImg && shelfImg.complete ? shelfImg.naturalWidth : 0,
   };
@@ -2841,14 +2844,17 @@ fn editing_details_from_the_shelf_writes_the_book_and_the_shelf_follows_at_once(
     let after = details_view(&mut app);
     assert_eq!(after["open"], json!(false));
     assert_eq!(after["shelfTitle"], json!("Edited Title"));
-    assert_eq!(after["shelfAuthor"], json!("Edited Author"));
+    assert_eq!(after["shelfAuthor"], json!("Edited Author and Second Author"));
+    assert_eq!(after["shelfAuthorTitle"], json!("Edited Author and Second Author"));
+    assert_eq!(after["rowAuthor"], json!("Edited Author and Second Author"));
+    assert_eq!(after["rowAuthorTitle"], json!("Edited Author and Second Author"));
     assert_eq!(
         book_titled(&mut app, "Edited Title")["focused"],
         json!(true),
         "focus goes back to the book's row"
     );
     let record = record_titled(&data, "Edited Title").expect("the shelf record took the new title");
-    assert_eq!(record["author"], json!("Edited Author"));
+    assert_eq!(record["authors"], json!(["Edited Author", "Second Author"]));
     assert_eq!(record["cover"]["found"], json!("thumbnail"));
     assert_eq!(
         PathBuf::from(record["path"].as_str().unwrap()),
@@ -2964,8 +2970,8 @@ fn editing_details_in_the_reader_retitles_the_window_and_a_revert_brings_everyth
         window_title_of(app.pid).as_deref() == Some("Reader Title - Jadeslip")
     });
     assert_eq!(
-        record_titled(&data, "Reader Title").unwrap()["author"],
-        json!("Jadeslip Fixtures")
+        record_titled(&data, "Reader Title").unwrap()["authors"],
+        json!(["Jadeslip Fixtures"])
     );
     assert_ne!(
         fs::read(&thumb).unwrap(),

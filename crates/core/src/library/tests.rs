@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::fixture;
-use crate::manage::{ChapterOp, RowRef, Spot};
+use crate::manage::{BookDetails, ChapterOp, CoverChange, Creator, RowRef, Spot};
 use crate::{AnchorResolution, BlockIx, DomRange, Extracted};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -1222,6 +1222,48 @@ fn a_failed_removal_keeps_a_file_made_since_and_says_where_the_trashed_copy_is()
         "{message}"
     );
     assert!(library.entry(key).is_some());
+}
+
+#[test]
+fn an_old_record_keeps_its_one_author_and_a_details_edit_shelves_every_author() {
+    let scratch = Scratch::new("authors");
+    let path = scratch.copy(SOURCE, "book.epub");
+    let key = key_of(&shelved(&scratch.library(), &path));
+    let shelf_file = scratch.data().join(LIBRARY_FILE);
+    let old_author = |author: Value| {
+        let mut old: Value = serde_json::from_slice(&fs::read(&shelf_file).unwrap()).unwrap();
+        let record = old["books"][key_hex(key)].as_object_mut().unwrap();
+        record.remove("authors");
+        record.insert("author".to_owned(), author);
+        fs::write(&shelf_file, serde_json::to_vec(&old).unwrap()).unwrap();
+        scratch.library().entry(key).unwrap().authors
+    };
+    assert!(old_author(Value::Null).is_empty());
+    assert_eq!(old_author(Value::from("Old Fixture")), ["Old Fixture"]);
+    let library = scratch.library();
+    let book = library
+        .open_book(&library.entry(key).unwrap().path)
+        .unwrap();
+    book.edit_details(&BookDetails {
+        title: "Shared Pages".to_owned(),
+        creators: ["First Fixture", "Second Fixture", "Third Fixture"]
+            .map(|name| Creator {
+                name: name.to_owned(),
+                from: None,
+            })
+            .to_vec(),
+        cover: CoverChange::Keep,
+    })
+    .unwrap();
+    library.refresh(&book);
+    let wanted = ["First Fixture", "Second Fixture", "Third Fixture"];
+    assert_eq!(library.entry(key).unwrap().authors, wanted);
+    let saved: Value = serde_json::from_slice(&fs::read(&shelf_file).unwrap()).unwrap();
+    assert_eq!(
+        saved["books"][key_hex(key)]["authors"],
+        serde_json::json!(wanted)
+    );
+    assert_eq!(scratch.library().entry(key).unwrap().authors, wanted);
 }
 
 fn write_old_shelf(data: &Path, books: &[(BookKey, &Path)]) {

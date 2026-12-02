@@ -11,7 +11,7 @@ use crate::temp::TempFile;
 use crate::trash::{Trash, Trashed};
 use crate::zip::ReadAt;
 use crate::{BookKey, ChapterIx, DEFAULT_LIMITS, DomPoint, Error, VisRange};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -132,7 +132,8 @@ pub struct ShelfEntry {
     #[serde(with = "path_text")]
     pub path: PathBuf,
     pub title: String,
-    pub author: Option<String>,
+    #[serde(alias = "author", default, deserialize_with = "names")]
+    pub authors: Vec<String>,
     pub inflated_spine_bytes: u64,
     pub linear_chapters: u32,
     pub own: bool,
@@ -146,12 +147,26 @@ pub struct ShelfEntry {
     pub words: Option<WordStamp>,
 }
 
+fn names<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Names {
+        Many(Vec<String>),
+        One(Option<String>),
+    }
+    let names = match Names::deserialize(from)? {
+        Names::Many(names) => names,
+        Names::One(name) => name.into_iter().collect(),
+    };
+    Ok(names.into_iter().filter(|name| !name.is_empty()).collect())
+}
+
 impl ShelfEntry {
     fn fresh(path: &Path, summary: &crate::BookSummary, own: bool, at: u64) -> ShelfEntry {
         ShelfEntry {
             path: path.to_owned(),
             title: summary.title.clone(),
-            author: summary.author.clone(),
+            authors: summary.authors.clone(),
             inflated_spine_bytes: summary.inflated_spine_bytes,
             linear_chapters: summary.linear_chapters,
             own,
@@ -166,7 +181,7 @@ impl ShelfEntry {
 
     fn refresh_from(&mut self, summary: &crate::BookSummary) {
         self.title.clone_from(&summary.title);
-        self.author.clone_from(&summary.author);
+        self.authors.clone_from(&summary.authors);
         self.inflated_spine_bytes = summary.inflated_spine_bytes;
         self.linear_chapters = summary.linear_chapters;
     }

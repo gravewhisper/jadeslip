@@ -12,6 +12,13 @@ const plural = (value, one, many) => `${count(value)} ${value === 1 ? one : many
 const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
 const digit = (key, from, to) => Number.parseInt(key.slice(from, to), 16) || 0;
 
+export function namesText(names) {
+  if (names.length < 2) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+const authorsOf = (book) => namesText(book.authors);
+
 export function stateOf(book) {
   if (book.own) return 'mine';
   if (!book.read) return 'new';
@@ -34,7 +41,7 @@ const byTitle = (a, b) => collator.compare(a.title, b.title) || a.key.localeComp
 export const SORTS = {
   opened: { label: 'Last opened', compare: (a, b) => b.touchedAt - a.touchedAt || byTitle(a, b) },
   title: { label: 'Title', compare: byTitle },
-  author: { label: 'Author', compare: (a, b) => (a.author ? 0 : 1) - (b.author ? 0 : 1) || collator.compare(a.author ?? '', b.author ?? '') || byTitle(a, b) },
+  author: { label: 'Author', compare: (a, b) => (a.authors.length > 0 ? 0 : 1) - (b.authors.length > 0 ? 0 : 1) || collator.compare(authorsOf(a), authorsOf(b)) || byTitle(a, b) },
   progress: { label: 'Progress', compare: (a, b) => progressOf(b) - progressOf(a) || byTitle(a, b) },
   chapters: { label: 'Chapters', compare: (a, b) => b.chapters - a.chapters || byTitle(a, b) },
   size: { label: 'Size', compare: (a, b) => b.bytes - a.bytes || byTitle(a, b) },
@@ -44,7 +51,7 @@ export const sortOf = (name) => (SORTS[name] ? name : 'opened');
 
 export function matches(book, text) {
   const wanted = text.trim().toLowerCase();
-  return !wanted || book.title.toLowerCase().includes(wanted) || (book.author ?? '').toLowerCase().includes(wanted);
+  return !wanted || book.title.toLowerCase().includes(wanted) || authorsOf(book).toLowerCase().includes(wanted);
 }
 
 export function shelfView(books, { tab = 'all', query = '', sort = 'opened' } = {}) {
@@ -110,7 +117,7 @@ export function cardOf(book) {
 
 export function bookLabel(book) {
   const card = cardOf(book);
-  return [book.title, book.author, card.state === 'mine' ? `Your book, ${card.stat}` : card.line.replace(/\.$/, '')].filter(Boolean).join(', ');
+  return [book.title, authorsOf(book), card.state === 'mine' ? `Your book, ${card.stat}` : card.line.replace(/\.$/, '')].filter(Boolean).join(', ');
 }
 
 export function menuOf(book) {

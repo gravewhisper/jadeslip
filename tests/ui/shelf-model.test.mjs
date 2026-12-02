@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  SORTS, addedText, cardOf, chapterTag, lookOf, menuOf, movingText, openedText, recentOf, removalText, shelfView, sizeText, sortOf, stateOf, statusText, stepIndex, tabCounts,
+  SORTS, addedText, bookLabel, cardOf, chapterTag, lookOf, menuOf, movingText, namesText, openedText, recentOf, removalText, shelfView, sizeText, sortOf, stateOf, statusText, stepIndex, tabCounts,
 } from '../../app/ui/shelf-model.js';
 
 const book = (patch = {}) => ({
   key: '0123456789abcdef0123456789abcdef',
   title: 'A Long Road',
-  author: 'Yan Bi Xiao Sheng',
+  authors: ['Y. Fixture'],
   chapters: 6193,
   bytes: 45_600_000,
   own: false,
@@ -23,10 +23,10 @@ const point = (patch = {}) => ({ label: 'Chapter 1818: The Gate', ordinal: 1973,
 
 const shelf = [
   book({ key: 'a', title: 'Monsoon', read: point(), touchedAt: 50 }),
-  book({ key: 'b', title: 'amber Tide', author: 'A. Writer', read: point({ progress: 0.55 }), touchedAt: 40, chapters: 4352, bytes: 31_000_000 }),
-  book({ key: 'c', title: 'Bells', author: null, touchedAt: 10, chapters: 212, bytes: 1_800_000 }),
+  book({ key: 'b', title: 'amber Tide', authors: ['A. Writer'], read: point({ progress: 0.55 }), touchedAt: 40, chapters: 4352, bytes: 31_000_000 }),
+  book({ key: 'c', title: 'Bells', authors: [], touchedAt: 10, chapters: 212, bytes: 1_800_000 }),
   book({ key: 'd', title: 'Quiet Hills', read: point({ progress: 1 }), touchedAt: 20, chapters: 2334 }),
-  book({ key: 'e', title: 'The Ninth Lantern', author: 'M. Reyes', own: true, write: point({ label: 'Chapter 38: The Keeper Wakes' }), words: 92_410, touchedAt: 45, chapters: 38, bytes: 300_000 }),
+  book({ key: 'e', title: 'The Ninth Lantern', authors: ['M. Reyes'], own: true, write: point({ label: 'Chapter 38: The Keeper Wakes' }), words: 92_410, touchedAt: 45, chapters: 38, bytes: 300_000 }),
 ];
 
 test('each book has one state, and the tabs count them', () => {
@@ -57,6 +57,21 @@ test('sorts put the last opened first and order titles without case', () => {
   assert.deepEqual(keys('size'), ['a', 'd', 'b', 'c', 'e']);
   assert.equal(sortOf('<b>'), 'opened');
   assert.deepEqual(Object.keys(SORTS), ['opened', 'title', 'author', 'progress', 'chapters', 'size']);
+});
+
+test('every author is named, joined the way the rest of the app writes a list', () => {
+  assert.equal(namesText([]), '');
+  assert.equal(namesText(['First Fixture']), 'First Fixture');
+  assert.equal(namesText(['First Fixture', 'Second Fixture']), 'First Fixture and Second Fixture');
+  assert.equal(namesText(['First Fixture', 'Second Fixture', 'Third Fixture']), 'First Fixture, Second Fixture and Third Fixture');
+});
+
+test('a later author finds the book, sorts it and is read out with it', () => {
+  const pair = book({ key: 'f', title: 'Shared Pages', authors: ['B. Writer', 'Z. Second'], touchedAt: 5 });
+  const books = [...shelf, pair];
+  assert.deepEqual(shelfView(books, { query: 'z. second' }).map((entry) => entry.key), ['f']);
+  assert.deepEqual(shelfView(books, { sort: 'author' }).map((entry) => entry.key).slice(0, 2), ['b', 'f']);
+  assert.match(bookLabel(pair), /^Shared Pages, B\. Writer and Z\. Second, /);
 });
 
 test('the strip holds the last three books opened', () => {

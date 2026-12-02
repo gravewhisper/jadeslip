@@ -27,7 +27,7 @@ fn write_info(reader: &Reader, out: &mut dyn Write) -> io::Result<()> {
     writeln!(
         out,
         "Author: {}",
-        summary.author.as_deref().unwrap_or("Unknown")
+        summary.authors.first().map_or("Unknown", String::as_str)
     )?;
     writeln!(out, "Chapters: {}", summary.linear_chapters)?;
     writeln!(out, "Spine items: {}", reader.rows().len())?;

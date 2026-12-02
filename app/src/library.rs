@@ -47,7 +47,7 @@ impl From<ResumePoint> for PointRow {
 pub struct ShelfRow {
     key: String,
     title: String,
-    author: Option<String>,
+    authors: Vec<String>,
     chapters: u32,
     bytes: u64,
     own: bool,
@@ -75,7 +75,7 @@ pub fn shelf_rows(session: &Session) -> Vec<ShelfRow> {
         .map(|(key, entry)| ShelfRow {
             key: key_hex(key),
             title: short(&entry.title),
-            author: entry.author.as_deref().map(short),
+            authors: entry.authors.iter().map(|name| short(name)).collect(),
             chapters: entry.linear_chapters,
             bytes: entry.inflated_spine_bytes,
             own: entry.own,

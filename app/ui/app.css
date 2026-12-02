@@ -360,7 +360,7 @@ select.field{-webkit-appearance:none;appearance:none;padding:0 28px 0 10px;color
 .dtop .cover{width:96px;height:144px}
 .dhead{min-width:0}
 .dtitle{margin:var(--s1) 0;font-family:'Literata',Georgia,serif;font-weight:600;font-size:var(--fs-section);line-height:1.2;overflow-wrap:anywhere}
-.dauthor{margin:0;font-size:var(--fs-secondary);color:var(--muted)}
+.dauthor{margin:0;font-size:var(--fs-secondary);color:var(--muted);overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3}
 .dwhere{display:flex;flex-direction:column;gap:var(--s1)}
 .wlabel{margin:0;font-size:var(--fs-caption);font-weight:600;color:var(--muted)}
 .detail .quote{margin:var(--s1) 0 0;padding-left:var(--s3);border-left:2px solid var(--on-edge);-webkit-line-clamp:4}

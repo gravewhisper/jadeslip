@@ -33,7 +33,7 @@ pub struct Chapter {
 #[derive(Serialize)]
 pub struct BookInfo {
     title: String,
-    author: Option<String>,
+    authors: Vec<String>,
     chapters: u32,
 }
 
@@ -112,7 +112,7 @@ pub fn book_info(reader: &Reader) -> BookInfo {
     let summary = reader.summary();
     BookInfo {
         title: summary.title.clone(),
-        author: summary.author.clone(),
+        authors: summary.authors.clone(),
         chapters: summary.linear_chapters,
     }
 }

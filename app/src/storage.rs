@@ -35,7 +35,7 @@ pub struct StorageInfo {
 struct BookStorage {
     key: String,
     title: String,
-    author: String,
+    authors: Vec<String>,
     on_shelf: bool,
     open: bool,
     book: u64,
@@ -218,24 +218,24 @@ pub fn storage_info(session: State<'_, Session>) -> Result<StorageInfo, String> 
         let open_names = open_now.map(|(key, book)| {
             let reader = book.read();
             let summary = reader.summary();
-            (key, summary.title.clone(), summary.author.clone())
+            (key, summary.title.clone(), summary.authors.clone())
         });
         let usage = storage::usage(data);
         let library_dir = library.library_dir();
         let row = |key: BookKey, entry: Option<&ShelfEntry>, book: u64| {
             let found = usage.books.iter().find(|usage| usage.key == key);
             let count = storage::history_points(data, key);
-            let (title, author) = match (entry, &open_names) {
-                (Some(entry), _) => (entry.title.clone(), entry.author.clone()),
-                (None, Some((open_key, title, author))) if *open_key == key => {
-                    (title.clone(), author.clone())
+            let (title, authors) = match (entry, &open_names) {
+                (Some(entry), _) => (entry.title.clone(), entry.authors.clone()),
+                (None, Some((open_key, title, authors))) if *open_key == key => {
+                    (title.clone(), authors.clone())
                 }
-                (None, _) => ("Not on the shelf".to_owned(), None),
+                (None, _) => ("Not on the shelf".to_owned(), Vec::new()),
             };
             BookStorage {
                 key: key_hex(key),
                 title,
-                author: author.unwrap_or_default(),
+                authors,
                 on_shelf: entry.is_some(),
                 open: open == Some(key),
                 book,
@@ -379,7 +379,7 @@ mod tests {
             books: vec![BookStorage {
                 key: "00000000000000000000000000005150".to_owned(),
                 title: "Not on the shelf".to_owned(),
-                author: String::new(),
+                authors: Vec::new(),
                 on_shelf: false,
                 open: true,
                 book: 6,
@@ -400,7 +400,7 @@ mod tests {
                 "books": [{
                     "key": "00000000000000000000000000005150",
                     "title": "Not on the shelf",
-                    "author": "",
+                    "authors": [],
                     "onShelf": false,
                     "open": true,
                     "book": 6,

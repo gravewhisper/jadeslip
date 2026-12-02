@@ -1,4 +1,5 @@
 use crate::chapter::{SourceEncoding, decode_source};
+use crate::manage::clean_title;
 use crate::markup::{Event, Span, attr_value, decode_text, local_name, scan};
 use crate::zip::{EntryName, ReadAt, ZipIndex};
 use crate::{ChapterIx, Error, Limits};
@@ -22,7 +23,7 @@ pub(crate) struct OpfDoc {
     pub(crate) ids: Vec<String>,
     pub(crate) refines: Vec<String>,
     pub(crate) title: Option<String>,
-    pub(crate) author: Option<String>,
+    pub(crate) authors: Vec<String>,
     pub(crate) cover_id: Option<String>,
     pub(crate) ncx_id: Option<String>,
 }
@@ -76,7 +77,18 @@ enum Capture {
     None,
     Title,
     Creator,
+    Role,
     Language,
+}
+
+struct OpfCreator {
+    id: Option<String>,
+    role: Option<String>,
+    name: String,
+}
+
+fn is_author(role: &str) -> bool {
+    role.trim().eq_ignore_ascii_case("aut")
 }
 
 impl OpfDoc {
@@ -97,7 +109,7 @@ impl OpfDoc {
             ids: Vec::new(),
             refines: Vec::new(),
             title: None,
-            author: None,
+            authors: Vec::new(),
             cover_id: None,
             ncx_id: None,
             source: String::new(),
@@ -107,6 +119,9 @@ impl OpfDoc {
         let mut capture = Capture::None;
         let mut captured = String::new();
         let mut saw_spine = false;
+        let mut creators: Vec<OpfCreator> = Vec::new();
+        let mut roles: Vec<(String, String)> = Vec::new();
+        let mut role_of = String::new();
         for event in &scanned.events {
             match event {
                 Event::Open {
@@ -145,7 +160,12 @@ impl OpfDoc {
                         (Section::Metadata, "title") if doc.title.is_none() && !self_closed => {
                             capture = Capture::Title;
                         }
-                        (Section::Metadata, "creator") if doc.author.is_none() && !self_closed => {
+                        (Section::Metadata, "creator") if !self_closed => {
+                            creators.push(OpfCreator {
+                                id: attr_value(attrs, "id"),
+                                role: attr_value(attrs, "role"),
+                                name: String::new(),
+                            });
                             capture = Capture::Creator;
                         }
                         (Section::Metadata, "language")
@@ -157,6 +177,15 @@ impl OpfDoc {
                             if attr_value(attrs, "name").as_deref() == Some("cover") =>
                         {
                             doc.cover_id = attr_value(attrs, "content");
+                        }
+                        (Section::Metadata, "meta")
+                            if !self_closed
+                                && attr_value(attrs, "property").as_deref() == Some("role") =>
+                        {
+                            if let Some(target) = attr_value(attrs, "refines") {
+                                role_of = target.trim().trim_start_matches('#').to_owned();
+                                capture = Capture::Role;
+                            }
                         }
                         (Section::Manifest, "item") => {
                             let id = attr_value(attrs, "id");
@@ -216,7 +245,14 @@ impl OpfDoc {
                             captured.clear();
                         }
                         (Section::Metadata, "creator") if capture == Capture::Creator => {
-                            doc.author = Some(collapse_spaces(&captured));
+                            if let Some(creator) = creators.last_mut() {
+                                creator.name = clean_title(&captured);
+                            }
+                            capture = Capture::None;
+                            captured.clear();
+                        }
+                        (Section::Metadata, "meta") if capture == Capture::Role => {
+                            roles.push((std::mem::take(&mut role_of), captured.trim().to_owned()));
                             capture = Capture::None;
                             captured.clear();
                         }
@@ -251,6 +287,25 @@ impl OpfDoc {
                 "This book's package lists no chapters.".to_owned(),
             ));
         }
+        doc.authors = creators
+            .into_iter()
+            .filter(|creator| {
+                let refined = || {
+                    let id = creator.id.as_deref()?.trim();
+                    roles
+                        .iter()
+                        .find(|(target, _)| !id.is_empty() && target == id)
+                        .map(|(_, role)| role.as_str())
+                };
+                creator
+                    .role
+                    .as_deref()
+                    .or_else(refined)
+                    .is_none_or(is_author)
+            })
+            .map(|creator| creator.name)
+            .filter(|name| !name.is_empty())
+            .collect();
         doc.repaired = scanned.fixes.structural;
         drop(scanned);
         doc.source = source;

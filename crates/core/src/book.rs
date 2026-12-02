@@ -83,7 +83,7 @@ pub struct Reader<R: ReadAt = File> {
 #[derive(Clone)]
 pub struct BookSummary {
     pub title: String,
-    pub author: Option<String>,
+    pub authors: Vec<String>,
     pub fingerprint: Fingerprint,
     pub linear_chapters: u32,
     pub inflated_spine_bytes: u64,
@@ -212,7 +212,7 @@ impl<R: ReadAt> Reader<R> {
                 .clone()
                 .filter(|title| !title.is_empty())
                 .unwrap_or_else(|| "Untitled".to_owned()),
-            author: opf.author.clone().filter(|author| !author.is_empty()),
+            authors: opf.authors.clone(),
             fingerprint,
             linear_chapters: next_ordinal,
             inflated_spine_bytes,

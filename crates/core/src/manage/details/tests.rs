@@ -409,7 +409,7 @@ fn renaming_the_title_and_an_author_drops_only_what_would_lie() {
     }
     let reader = book.read();
     assert_eq!(reader.summary().title, "New & <Title>");
-    assert_eq!(reader.summary().author.as_deref(), Some("Bea \"Writer\""));
+    assert_eq!(reader.summary().authors, vec!["Bea \"Writer\"".to_owned()]);
     assert_eq!(
         reader.details().unwrap().creators,
         vec!["Bea \"Writer\"".to_owned()]
@@ -694,6 +694,65 @@ fn an_epub2_author_keeps_its_role_and_drops_a_stale_sort_name() {
         .unwrap()
     );
     assert_clean(&scratch.book());
+}
+
+#[test]
+fn the_summary_names_every_author_the_details_dialog_edits_in_order() {
+    let scratch = Scratch::new("summary-authors");
+    let opf = package(
+        "3.0",
+        &[
+            "<dc:identifier id=\"uid\">urn:uuid:5</dc:identifier>",
+            "<dc:title>T</dc:title>",
+            "<dc:creator id=\"a1\">First Fixture</dc:creator>",
+            "<meta refines=\"#a1\" property=\"role\" scheme=\"marc:relators\">aut</meta>",
+            "<dc:creator id=\"a2\">Drawing Fixture</dc:creator>",
+            "<meta refines=\"#a2\" property=\"role\" scheme=\"marc:relators\">ill</meta>",
+            "<dc:creator>  Second\n Fixture </dc:creator>",
+            "<dc:creator opf:role=\"edt\">Editing Fixture</dc:creator>",
+            "<dc:creator opf:role=\"AUT\">Third Fixture</dc:creator>",
+            "<dc:contributor>Helping Fixture</dc:contributor>",
+            "<dc:language>en</dc:language>",
+        ],
+        &[NCX_ITEM, C1_ITEM],
+        &[C1_ROW],
+        &[],
+    );
+    let book = scratch.write(
+        "content.opf",
+        &opf,
+        &[
+            (
+                "toc.ncx",
+                &ncx(
+                    "<docTitle><text>T</text></docTitle>",
+                    &[("c1.xhtml", "One")],
+                ),
+            ),
+            ("c1.xhtml", CHAPTER),
+        ],
+    );
+    let names = |list: &[&str]| {
+        list.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let before = names(&["First Fixture", "Second Fixture", "Third Fixture"]);
+    assert_eq!(book.read().summary().authors, before);
+    assert_eq!(book.read().details().unwrap().creators, before);
+    book.edit_details(&details(
+        "T",
+        vec![
+            keep(2, "Third Fixture"),
+            keep(0, "First Fixture"),
+            added("Fourth Fixture"),
+        ],
+        CoverChange::Keep,
+    ))
+    .unwrap();
+    let after = names(&["Third Fixture", "First Fixture", "Fourth Fixture"]);
+    assert_eq!(book.read().summary().authors, after);
+    assert_eq!(scratch.open().read().summary().authors, after);
 }
 
 #[test]
