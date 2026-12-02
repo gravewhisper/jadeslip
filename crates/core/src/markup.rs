@@ -386,6 +386,20 @@ pub(crate) struct Fixes {
     pub(crate) structural: bool,
 }
 
+impl Fixes {
+    fn edit(&mut self, start: usize, end: usize, text: impl Into<String>) {
+        self.point.push(SourceEdit {
+            span: Span::new(start, end),
+            text: text.into(),
+        });
+    }
+
+    fn absorb(&mut self, other: Fixes) {
+        self.point.extend(other.point);
+        self.structural |= other.structural;
+    }
+}
+
 pub(crate) struct CharRef {
     pub(crate) ch: char,
     pub(crate) len: usize,
@@ -751,21 +765,15 @@ impl<'s, 'l> Scanner<'s, 'l> {
     fn literal_text(&mut self) {
         let end = self.next_markup(self.pos + 1);
         if let Some(close) = memchr(b'>', &self.bytes[self.pos..end]) {
-            self.edit(self.pos + close, self.pos + close + 1, "&gt;");
+            self.fixes
+                .edit(self.pos + close, self.pos + close + 1, "&gt;");
         }
         self.text(self.pos, end);
         self.pos = end;
     }
 
-    fn edit(&mut self, start: usize, end: usize, text: impl Into<String>) {
-        self.fixes.point.push(SourceEdit {
-            span: Span::new(start, end),
-            text: text.into(),
-        });
-    }
-
     fn text(&mut self, start: usize, end: usize) {
-        self.check_chars(start, end, false);
+        Self::check_chars(self.src, start, end, false, &mut self.fixes);
         if self.stack.is_empty() && !self.bytes[start..end].iter().all(|&byte| is_space(byte)) {
             self.fixes.structural = true;
         }
@@ -775,45 +783,46 @@ impl<'s, 'l> Scanner<'s, 'l> {
         });
     }
 
-    fn check_chars(&mut self, start: usize, end: usize, in_attr: bool) {
+    fn check_chars(src: &str, start: usize, end: usize, in_attr: bool, fixes: &mut Fixes) {
+        let bytes = src.as_bytes();
         let mut at = start;
         while at < end {
-            match self.bytes[at] {
+            match bytes[at] {
                 b'&' => {
-                    let reference = char_ref(&self.src[at..end]);
+                    let reference = char_ref(&src[at..end]);
                     match reference {
                         Some(found) => {
                             if found.needs_numeric_form {
-                                self.edit(at, at + found.len, format!("&#{};", found.ch as u32));
+                                fixes.edit(at, at + found.len, format!("&#{};", found.ch as u32));
                             }
                             at += found.len;
                         }
                         None => {
-                            self.edit(at, at + 1, "&amp;");
+                            fixes.edit(at, at + 1, "&amp;");
                             at += 1;
                         }
                     }
                 }
                 b'<' => {
-                    self.edit(at, at + 1, "&lt;");
+                    fixes.edit(at, at + 1, "&lt;");
                     at += 1;
                 }
                 b']' if !in_attr => {
-                    if let Some(close) = cdata_end_after_removals(&self.bytes[at..end]) {
-                        self.edit(at + close, at + close + 1, "&gt;");
+                    if let Some(close) = cdata_end_after_removals(&bytes[at..end]) {
+                        fixes.edit(at + close, at + close + 1, "&gt;");
                     }
                     at += 1;
                 }
                 0x0C => {
-                    self.edit(at, at + 1, " ");
+                    fixes.edit(at, at + 1, " ");
                     at += 1;
                 }
                 0x00..=0x08 | 0x0B | 0x0E..=0x1F => {
-                    self.edit(at, at + 1, "");
+                    fixes.edit(at, at + 1, "");
                     at += 1;
                 }
-                0xEF if matches!(self.bytes[at..end], [0xEF, 0xBF, 0xBE | 0xBF, ..]) => {
-                    self.edit(at, at + 3, "");
+                0xEF if matches!(bytes[at..end], [0xEF, 0xBF, 0xBE | 0xBF, ..]) => {
+                    fixes.edit(at, at + 3, "");
                     at += 3;
                 }
                 _ => at += 1,
@@ -1004,7 +1013,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
                         let opened = self.stack[depth];
                         self.close_down_to(depth + 1, start);
                         if opened != name {
-                            self.edit(name_start, name_start + name_len, opened);
+                            self.fixes.edit(name_start, name_start + name_len, opened);
                         }
                         self.stack.pop();
                         self.events.push(Event::Close {
@@ -1066,20 +1075,22 @@ impl<'s, 'l> Scanner<'s, 'l> {
         if !is_valid_name(name) {
             self.fixes.structural = true;
         }
-        let (point_fixes, structural) = (self.fixes.point.len(), self.fixes.structural);
-        let Some(tag) = self.parse_attrs(start, name_start + name_len)? else {
+        let (parsed, tag_fixes) = self.parse_attrs(start, name_start + name_len)?;
+        if let Some(tag) = &parsed
+            && self.brackets_can_be_text()
+            && is_prose(&self.bytes[start..tag.end], &tag.attrs)
+        {
+            self.literal_text();
+            return Ok(());
+        }
+        self.fixes.absorb(tag_fixes);
+        let Some(tag) = parsed else {
             if self.mode == Mode::Strict {
                 return Err(Stop::NotWellNested);
             }
             self.rest_is_other();
             return Ok(());
         };
-        if self.brackets_can_be_text() && is_prose(&self.bytes[start..tag.end], &tag.attrs) {
-            self.fixes.point.truncate(point_fixes);
-            self.fixes.structural = structural;
-            self.literal_text();
-            return Ok(());
-        }
         if memchr(0x0C, &self.bytes[start..tag.end]).is_some() {
             self.fixes.structural = true;
         }
@@ -1102,7 +1113,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
             && !self.closes_immediately(tag.end, name)
         {
             self_closed = true;
-            self.edit(tag.end - 1, tag.end - 1, "/");
+            self.fixes.edit(tag.end - 1, tag.end - 1, "/");
         }
         self.events.push(Event::Open {
             name,
@@ -1208,7 +1219,12 @@ impl<'s, 'l> Scanner<'s, 'l> {
         self.pos = end;
     }
 
-    fn parse_attrs(&mut self, start: usize, mut at: usize) -> Result<Option<ParsedTag<'s>>, Stop> {
+    fn parse_attrs(
+        &self,
+        start: usize,
+        mut at: usize,
+    ) -> Result<(Option<ParsedTag<'s>>, Fixes), Stop> {
+        let mut fixes = Fixes::default();
         let mut attrs: Vec<Attr<'s>> = Vec::new();
         loop {
             let space_start = at;
@@ -1220,35 +1236,41 @@ impl<'s, 'l> Scanner<'s, 'l> {
                 return Err(self.tag_too_long());
             }
             match self.bytes.get(at) {
-                None => return Ok(None),
+                None => return Ok((None, fixes)),
                 Some(b'>') => {
-                    return Ok(Some(ParsedTag {
-                        attrs,
-                        end: at + 1,
-                        self_closed: false,
-                    }));
+                    return Ok((
+                        Some(ParsedTag {
+                            attrs,
+                            end: at + 1,
+                            self_closed: false,
+                        }),
+                        fixes,
+                    ));
                 }
                 Some(b'/') => {
                     if self.bytes.get(at + 1) == Some(&b'>') {
-                        return Ok(Some(ParsedTag {
-                            attrs,
-                            end: at + 2,
-                            self_closed: true,
-                        }));
+                        return Ok((
+                            Some(ParsedTag {
+                                attrs,
+                                end: at + 2,
+                                self_closed: true,
+                            }),
+                            fixes,
+                        ));
                     }
-                    self.fixes.structural = true;
+                    fixes.structural = true;
                     at += 1;
                     continue;
                 }
                 Some(b'=') => {
-                    self.fixes.structural = true;
+                    fixes.structural = true;
                     at += 1;
                     continue;
                 }
                 Some(_) => {}
             }
             if !had_space {
-                self.edit(at, at, " ");
+                fixes.edit(at, at, " ");
             }
             let name_start = at;
             while let Some(&byte) = self.bytes.get(at) {
@@ -1259,7 +1281,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
             }
             let name = &self.src[name_start..at];
             if !is_valid_name(name) || attrs.iter().any(|attr| attr.name == name) {
-                self.fixes.structural = true;
+                fixes.structural = true;
             }
             let name_end = at;
             while self.bytes.get(at).copied().is_some_and(is_space) {
@@ -1272,17 +1294,17 @@ impl<'s, 'l> Scanner<'s, 'l> {
                     at += 1;
                 }
                 match self.bytes.get(at) {
-                    None => return Ok(None),
+                    None => return Ok((None, fixes)),
                     Some(&quote @ (b'"' | b'\'')) => {
                         let body = at + 1;
                         let Some(found) = memchr(quote, &self.bytes[body..]) else {
-                            return Ok(None);
+                            return Ok((None, fixes));
                         };
                         let end = body + found;
                         if end - start > self.limits.max_tag_bytes as usize {
                             return Err(self.tag_too_long());
                         }
-                        self.check_chars(body, end, true);
+                        Self::check_chars(self.src, body, end, true, &mut fixes);
                         raw_value = &self.src[body..end];
                         value_span = Span::new(body, end);
                         at = end + 1;
@@ -1298,16 +1320,16 @@ impl<'s, 'l> Scanner<'s, 'l> {
                         raw_value = &self.src[body..at];
                         value_span = Span::new(body, at);
                         if body == at {
-                            self.fixes.structural = true;
+                            fixes.structural = true;
                         } else {
-                            self.edit(body, at, quoted(raw_value));
+                            fixes.edit(body, at, quoted(raw_value));
                         }
                     }
                 }
             } else {
                 raw_value = "";
                 value_span = Span::new(name_end, name_end);
-                self.edit(name_end, name_end, format!("=\"{name}\""));
+                fixes.edit(name_end, name_end, format!("=\"{name}\""));
             }
             attrs.push(Attr {
                 name,
