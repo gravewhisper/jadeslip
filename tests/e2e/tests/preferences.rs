@@ -739,6 +739,43 @@ fn a_shorter_period_asks_with_counts_and_cancel_keeps_the_old_one() {
 
 #[test]
 #[ignore = "real app: tests/e2e/headless.sh"]
+fn a_new_install_keeps_ninety_days_and_a_data_folder_from_before_keeps_every_point() {
+    let dir = dir_for("keep-start");
+    let book = writable_copy(&generated_book(BOOK), &dir.join("book.epub"));
+    let fresh = dir.join("fresh");
+    let mut app = launch(&book, &fresh, 0);
+    assert_eq!(saved_prefs(&fresh)["keepSnapshots"], json!("days90"));
+    edit_chapter(&mut app, 2, "QQQONE");
+    open_storage(&mut app);
+    assert_eq!(state(&mut app)["keep"], json!(["days90"]));
+    app.close();
+    let mut again = launch(&book, &fresh, 0);
+    open_storage(&mut again);
+    assert_eq!(
+        state(&mut again)["keep"],
+        json!(["days90"]),
+        "a book with history does not turn it back to Forever"
+    );
+    again.close();
+
+    let before = dir.join("before");
+    let mut app = launch(&book, &before, 0);
+    edit_chapter(&mut app, 3, "QQQTWO");
+    app.close();
+    fs::remove_file(before.join("prefs.json")).unwrap();
+    let mut app = launch(&book, &before, 0);
+    open_storage(&mut app);
+    assert_eq!(state(&mut app)["keep"], json!(["forever"]));
+    app.close();
+    assert!(
+        !before.join("prefs.json").exists(),
+        "nothing is written for a data folder from before"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
 fn deleting_the_original_backup_asks_then_revert_has_no_backup() {
     let dir = dir_for("backup");
     let (book, data, _) = book_with_history(&dir);
