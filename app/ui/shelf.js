@@ -49,6 +49,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
   let menuReturn = null;
   let removing = null;
   let watching = false;
+  const lazyCovers = new WeakSet();
 
   const view = () => shelfPrefs().shelfView;
   const byKey = (key) => books.find((book) => book.key === key) ?? null;
@@ -57,20 +58,34 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
   function coverOf(book, lazy) {
     const look = lookOf(book.key);
     const holder = make('div', `cover ${look.cls} ${look.art}`);
+    holder.dataset.key = book.key;
+    if (lazy) lazyCovers.add(holder);
     holder.append(make('span', 'covertitle', book.title));
-    if (!book.cover) return holder;
+    if (book.cover) addCover(holder, book.cover);
+    return holder;
+  }
+
+  function addCover(holder, src) {
     const img = document.createElement('img');
     img.alt = '';
     img.decoding = 'async';
-    if (lazy) img.loading = 'lazy';
+    if (lazyCovers.has(holder)) img.loading = 'lazy';
     img.addEventListener('error', () => {
       img.remove();
       holder.classList.remove('has');
     });
-    img.src = book.cover;
+    img.src = src;
     holder.classList.add('has');
-    holder.append(img);
-    return holder;
+    holder.firstChild.after(img);
+  }
+
+  function paintCovers(next) {
+    const filled = new Map(next.filter((book) => book.cover).map((book) => [book.key, book.cover]));
+    books = books.map((book) => (!book.cover && filled.has(book.key) ? { ...book, cover: filled.get(book.key) } : book));
+    for (const holder of element('library').querySelectorAll('.cover[data-key]')) {
+      const src = filled.get(holder.dataset.key);
+      if (src && !holder.querySelector('img')) addCover(holder, src);
+    }
   }
 
   function progressBar(fraction) {
@@ -535,7 +550,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
     filling = true;
     requestAnimationFrame(() => setTimeout(async () => {
       try {
-        if (await fillCovers().catch(() => 0) > 0) show(await reload());
+        while (await fillCovers().catch(() => 0) > 0) paintCovers(await reload());
       } finally {
         filling = false;
       }
