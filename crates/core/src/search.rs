@@ -507,21 +507,28 @@ fn clean_chapter(run: &Run, rules: &[CleanRule], chapter: ChapterIx) -> Result<V
         .into_iter()
         .enumerate()
         .map(|(row, change)| {
-            let range = found.paras[change.para()].vis;
-            let unit = &text[range.start as usize..range.end as usize];
+            let range = match &change {
+                Change::Trim { range, .. } => *range,
+                Change::Remove { .. } | Change::Retitle(_) => found.paras[change.para()].vis,
+            };
+            let (start, end) = (range.start as usize, range.end as usize);
             let replaced = match &change {
                 Change::Retitle(fix) => fix.title.clone(),
-                Change::Remove { .. } => String::new(),
+                Change::Remove { .. } | Change::Trim { .. } => String::new(),
+            };
+            let context = |snippet: &str| match &change {
+                Change::Trim { .. } if row < rows => snippet.to_owned(),
+                _ => String::new(),
             };
             Hit {
                 range,
-                before: String::new(),
+                before: context(snippet_before(text, start)),
                 matched: if row < rows {
-                    snippet_matched(unit).to_owned()
+                    snippet_matched(&text[start..end]).to_owned()
                 } else {
                     String::new()
                 },
-                after: String::new(),
+                after: context(snippet_after(text, end)),
                 replaced: Some(replaced),
                 spans_tags: false,
                 crosses_block: false,

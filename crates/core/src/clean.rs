@@ -131,6 +131,7 @@ pub(crate) struct Para {
 
 pub(crate) struct Chapter {
     pub(crate) paras: Vec<Para>,
+    text: String,
     title: String,
     title_span: Option<Span>,
     last_rule: Option<u32>,
@@ -146,6 +147,7 @@ pub(crate) struct Retitle {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Change {
     Remove { rule: CleanRule, para: usize },
+    Trim { para: usize, range: VisRange },
     Retitle(Retitle),
 }
 
@@ -153,13 +155,14 @@ impl Change {
     pub(crate) fn rule(&self) -> CleanRule {
         match self {
             Change::Remove { rule, .. } => *rule,
+            Change::Trim { .. } => CleanRule::Watermark,
             Change::Retitle(_) => CleanRule::Titles,
         }
     }
 
     pub(crate) fn para(&self) -> usize {
         match self {
-            Change::Remove { para, .. } => *para,
+            Change::Remove { para, .. } | Change::Trim { para, .. } => *para,
             Change::Retitle(retitle) => retitle.heading,
         }
     }
@@ -421,6 +424,7 @@ impl Chapter {
         let (title, title_span) = title_of(events);
         Ok(Chapter {
             paras,
+            text: visible.to_owned(),
             title,
             title_span,
             last_rule: last_rule(events),
@@ -722,8 +726,34 @@ fn note_tail(chapter: &Chapter, rules: &[Option<CleanRule>]) -> Vec<usize> {
     }
 }
 
+fn disguised_watermarks(chapter: &Chapter, rules: &mut [Option<CleanRule>]) -> Vec<Change> {
+    let mut trims = Vec::new();
+    for (ix, para) in chapter.paras.iter().enumerate() {
+        if para.heading || rules[ix].is_some() {
+            continue;
+        }
+        let shown = &chapter.text[para.vis.start as usize..para.vis.end as usize];
+        let Some(run) = disguise::watermark_run(shown) else {
+            continue;
+        };
+        if run == (0..shown.len()) {
+            rules[ix] = Some(CleanRule::Watermark);
+        } else {
+            trims.push(Change::Trim {
+                para: ix,
+                range: VisRange {
+                    start: para.vis.start + run.start as u32,
+                    end: para.vis.start + run.end as u32,
+                },
+            });
+        }
+    }
+    trims
+}
+
 pub(crate) fn find(chapter: &Chapter, enabled: &[CleanRule]) -> Vec<Change> {
     let mut rules: Vec<Option<CleanRule>> = chapter.paras.iter().map(pattern_rule).collect();
+    let trims = disguised_watermarks(chapter, &mut rules);
     for ix in note_tail(chapter, &rules) {
         rules[ix] = Some(CleanRule::Notes);
     }
@@ -743,6 +773,10 @@ pub(crate) fn find(chapter: &Chapter, enabled: &[CleanRule]) -> Vec<Change> {
                 .then_some(Change::Remove { rule, para: ix })
         })
         .collect();
+    if enabled.contains(&CleanRule::Watermark) {
+        changes.extend(trims);
+        changes.sort_by_key(Change::para);
+    }
     if let Some(fix) = retitled {
         let at = changes.partition_point(|change| change.para() < fix.heading);
         changes.insert(at, Change::Retitle(fix));
@@ -788,10 +822,12 @@ pub(crate) fn rewrite(
     limits: &Limits,
 ) -> Result<(Vec<u8>, Vec<String>), ()> {
     let mut gone: Vec<&Para> = Vec::new();
+    let mut trimmed: Vec<VisRange> = Vec::new();
     let mut retitled: Option<&Retitle> = None;
     for change in changes {
         match change {
             Change::Remove { para, .. } => gone.push(&chapter.paras[*para]),
+            Change::Trim { range, .. } => trimmed.push(*range),
             Change::Retitle(fix) => {
                 if retitled.replace(fix).is_some() {
                     return Err(());
@@ -809,6 +845,10 @@ pub(crate) fn rewrite(
         })
         .collect();
     let mut swaps: Vec<(VisRange, &str)> = gone.iter().map(|para| (para.vis, "")).collect();
+    for range in trimmed {
+        edits.extend(model.text.source_edits(range, ""));
+        swaps.push((range, ""));
+    }
     if let Some(fix) = retitled {
         let heading = &chapter.paras[fix.heading];
         edits.extend(model.text.source_edits(heading.vis, &fix.title));
@@ -860,6 +900,8 @@ fn escaped_title(title: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
+
+mod disguise;
 
 #[cfg(test)]
 mod tests;

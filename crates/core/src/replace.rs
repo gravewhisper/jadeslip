@@ -634,9 +634,13 @@ impl ApplyPlan {
                                 && hit.replaced.as_ref() == Some(&fix.title)
                                 && wanted == Some(&fix.title)
                         }
-                        clean::Change::Remove { .. } => false,
+                        clean::Change::Remove { .. } | clean::Change::Trim { .. } => false,
                     })
                     .ok_or_else(changed_since_preview)?;
+                found.swap_remove(at)
+            } else if let Some(at) = found.iter().position(
+                |change| matches!(change, clean::Change::Trim { range, .. } if *range == hit.range),
+            ) {
                 found.swap_remove(at)
             } else {
                 let para = chapter
