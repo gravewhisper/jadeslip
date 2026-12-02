@@ -375,10 +375,10 @@ fn delivered(
     let watch = format!(
         "(()=>{{let left={count};const seen=()=>{{if(--left>0)return;removeEventListener('{event}',seen,true);window.__TAURI_INTERNALS__.invoke('ctl_reply',{{id:{id},v:'seen'}})}};addEventListener('{event}',seen,true);return true}})()"
     );
-    let armed = serde_json::from_str::<Value>(&eval(app, &watch, 10_000))
+    let armed = serde_json::from_str::<Value>(&eval(app, &watch, 3_000))
         .is_ok_and(|reply| reply["ok"] == json!(true));
     on_webview(app, work);
-    let seen = armed && seen.recv_timeout(Duration::from_secs(10)).is_ok();
+    let seen = armed && seen.recv_timeout(Duration::from_secs(3)).is_ok();
     json!({"ok": true, "seen": seen}).to_string()
 }
 
