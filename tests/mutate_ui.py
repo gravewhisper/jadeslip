@@ -1,6 +1,6 @@
 import sys
 
-from mutants import ROOT, chosen, not_run, run, test_file
+from mutants import ROOT, chosen, e2e, not_run, run, test_file
 
 SESSION = "app/ui/edit-session.js"
 MACHINE = "app/ui/edit-machine.js"
@@ -48,7 +48,7 @@ def check(test):
     ok, output = build()
     if not ok:
         return None, output
-    return run(f"timeout -k 5 300 tests/e2e/headless.sh cargo test --release -p jadeslip-e2e --test edit -- --ignored --test-threads=1 {test}")
+    return e2e("edit", test)
 
 
 def main():

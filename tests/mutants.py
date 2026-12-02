@@ -9,6 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GRACE = 5
+TIMED_OUT = (124, 137)
+HEADLESS_TRIES = 3
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 
@@ -30,7 +32,19 @@ def run(command):
         finally:
             end_session(case)
         log.seek(0)
-        return case.returncode == 0, log.read().decode(errors="replace")
+        output = log.read().decode(errors="replace")
+        if case.returncode in TIMED_OUT:
+            output += f"\nmutants: timed out, exit {case.returncode}\n"
+        return case.returncode == 0, output
+
+
+def e2e(suite, test, seconds=300):
+    command = f"tests/e2e/headless.sh timeout -k 5 {seconds} cargo test --release -p jadeslip-e2e --test {suite} -- --ignored --test-threads=1 {test}"
+    for _ in range(HEADLESS_TRIES):
+        passed, output = run(command)
+        if not any(line.startswith("headless: ") for line in output.splitlines()):
+            break
+    return passed, output
 
 
 NOT_RUN = (
@@ -41,6 +55,7 @@ NOT_RUN = (
     "the test window opened on",
     "the control socket never opened",
     "headless: ",
+    "mutants: timed out",
 )
 
 

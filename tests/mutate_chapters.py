@@ -1,6 +1,6 @@
 import sys
 
-from mutants import ROOT, chosen, lib_tests, not_run, run, test_file
+from mutants import ROOT, chosen, e2e, lib_tests, not_run, run, test_file
 
 PLAN = "crates/core/src/manage/plan.rs"
 TOC_EDIT = "crates/core/src/manage/toc_edit.rs"
@@ -88,7 +88,7 @@ def check(suite, test):
     ok, output = build_app()
     if not ok:
         return None, output
-    return run(f"timeout -k 5 300 tests/e2e/headless.sh cargo test --release -p jadeslip-e2e --test {suite} -- --ignored --test-threads=1 {test}")
+    return e2e(suite, test)
 
 
 def main():

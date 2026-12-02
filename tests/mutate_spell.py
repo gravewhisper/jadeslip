@@ -1,9 +1,10 @@
 import sys
 
-from mutants import ROOT, chosen, lib_tests, not_run, run, test_file
+from mutants import ROOT, chosen, e2e, lib_tests, not_run, run, test_file
 
 SPELL = "crates/core/src/spell.rs"
 WRITE = "crates/core/src/zip/write.rs"
+DICTIONARIES = "crates/core/src/spell/dictionaries.rs"
 APP_SPELL = "app/src/spell.rs"
 APP_MAIN = "app/src/main.rs"
 UI = "app/ui/spelling.js"
@@ -32,15 +33,15 @@ MUTATIONS = [
     ("an added word is not usable until restart", SPELL, "dictionary\n            .add(&plain)\n            .map_err", "Ok::<(), std::convert::Infallible>(())\n            .map_err", CORE, "spell::tests::an_added_word"),
     ("non-words reach the list", SPELL, "&& text.chars().all(in_word)", "", CORE, "spell::tests::text_that_is_not"),
     ("a huge word list is read", SPELL, "&& fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_USER_LIST_BYTES)", "", CORE, "spell::tests::a_damaged"),
-    ("a French book is checked", SPELL, "if !self.covers(reader) {", "if false {", CORE, "spell::tests::a_book_that_says"),
-    ("the language gate ignores the tag", SPELL, "primary.is_empty()\n        || [", "true || primary.is_empty()\n        || [", CORE, "spell::tests::a_book_that_says"),
+    ("a French book is checked", DICTIONARIES, "english_applies(book_language).then_some(SpellLanguage::English)", "Some(SpellLanguage::English)", CORE, "spell::tests::a_book_that_says"),
+    ("the language gate ignores the tag", DICTIONARIES, "primary.is_empty() || primary == \"en\"", "true || primary.is_empty() || primary == \"en\"", CORE, "spell::tests::a_book_that_says"),
     ("marks have no cap", SPELL, ".into_iter()\n            .take(MAX_MARKS)\n            .map(|span| Misspelling {\n                range: visible", ".into_iter()\n            .map(|span| Misspelling {\n                range: visible", CORE, "spell::tests::marks_stop"),
     ("a capital word gets no lowercase suggestions", SPELL, "if lower != plain {", "if false {", CORE, "spell::tests::every_planted"),
     ("entries are written with a zlib wrapper", WRITE, "window_bits: -15,", "window_bits: 15,", CORE, "deflate_tests"),
     ("a compressed entry keeps its padding", WRITE, "body.truncate(written);", "", CORE, "deflate_tests"),
-    ("the plain build lacks a command", APP_MAIN, '        spell::spell_add,\n    ]);\n    #[cfg(feature = "e2e")]', '    ]);\n    #[cfg(feature = "e2e")]', WIRING, "both_handler_lists"),
+    ("the plain build lacks a command", APP_MAIN, "        spell::spell_language_set,\n        storage::storage_info,\n        storage::storage_reveal,\n        storage::storage_preview,\n        storage::storage_clean,\n        storage::delete_original_backup,\n        storage::dictionaries_info,\n    ]);\n    #[cfg(feature = \"e2e\")]", "        storage::storage_info,\n        storage::storage_reveal,\n        storage::storage_preview,\n        storage::storage_clean,\n        storage::delete_original_backup,\n        storage::dictionaries_info,\n    ]);\n    #[cfg(feature = \"e2e\")]", WIRING, "both_handler_lists"),
     ("first text waits for the check", MAIN, "      showOpened(opened);\n    }\n  } catch", "      showOpened(opened);\n      const ipc = await import('./ipc.js');\n      await ipc.spellChapter(opened.chapter.Ok.ix, opened.chapter.Ok.rev);\n    }\n  } catch", APP, "a_slow_check"),
-    ("a turned-away chapter still paints", UI, "if (started !== turn || reply.state !== 'ranges') return;", "if (reply.state !== 'ranges') return;", APP, "a_turned_away"),
+    ("an overtaken check still paints", UI, "    if (started !== turn) return true;\n    if (reply.state !== 'ranges') return false;", "    if (reply.state !== 'ranges') return false;", APP, "spelling_turned_off_while"),
     ("an old revision still gets marks", APP_SPELL, "!= Some(rev)", "== None", APP, "an_old_revision"),
     ("marking writes into the DOM", UI, "    CSS.highlights.set(NAME, new Highlight(...visible));", "    for (const block of marks.keys()) block.setAttribute('data-ss-spell', '1');\n    CSS.highlights.set(NAME, new Highlight(...visible));", APP, "planted_typos"),
     ("the mark has no style", VIEW, "::highlight(ss-spell) { text-decoration: underline wavy #D9483B; }\n", "", APP, "the_marks_are_painted"),
@@ -53,8 +54,8 @@ MUTATIONS = [
     ("an edit is not rechecked", UI, "      recheck(blocks).catch(() => {});\n", "", APP, "a_new_typo"),
     ("a late chapter reply overwrites an edited block", UI, "if (!block || touched.has(block) || range.end.block", "if (!block || range.end.block", APP, "a_late_reply"),
     ("code is checked", UI, "    if (NOT_PROSE.has(at.localName)) return true;\n", "", APP, "planted_typos"),
-    ("a tagged foreign passage is checked", UI, "  return language !== null && !ENGLISH.test(language);", "  return false;", APP, "planted_typos"),
-    ("typing in a French book is checked", APP_SPELL, "if !speller.covers(&reader) {", "if false {", APP, "a_book_that_says"),
+    ("a tagged foreign passage is checked", UI, "  return language !== null && !tags.has(primaryOf(language));", "  return false;", APP, "a_word_typed_inside_a_french"),
+    ("typing in a French book is checked", APP_SPELL, "let active = spelling.active(&session)?;\n        Ok(active.speller.map_or_else(Vec::new, |speller| {", "let active = spelling.speller(&SpellLanguage::English)?;\n        Ok(Some(active).map_or_else(Vec::new, |speller| {", APP, "a_book_that_says"),
     ("going to the shelf keeps the closed book's marks", MAIN, "  spelling.cleared();\n  hideFailureBar();", "  hideFailureBar();", APP, "marks_come_on_mount"),
     ("a bare body is not marked", UI, "    if (root.hasAttribute(MARK)) blocks.set(Number(root.getAttribute(MARK)), root);\n", "", APP, "planted_typos"),
 ]
@@ -79,7 +80,7 @@ def check(suite, test):
     ok, output = build_app()
     if not ok:
         return None, output
-    return run(f"timeout -k 5 300 tests/e2e/headless.sh cargo test --release -p jadeslip-e2e --test {suite} -- --ignored --test-threads=1 {test}")
+    return e2e(suite, test)
 
 
 def main():

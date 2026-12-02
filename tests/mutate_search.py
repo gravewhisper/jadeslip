@@ -30,17 +30,17 @@ MUTATIONS = [
      "if cancel.is_cancelled() {\n                self.run.stop();\n                while self.run.is_stopped() && lock(&self.run.schedule).finished.len() < 3 {\n                    std::thread::sleep(POLL);\n                }\n                return SearchEnd::Cancelled;\n            }\n            let (ready, early)",
      CORE, "cancelling_returns"),
     ("the worker is never killed at the deadline", WORKER,
-     "if now >= deadline {\n            return (Outcome::Limited(hits), false);\n        }",
-     "if now >= deadline {\n            deadline = now + Duration::from_secs(3600);\n        }",
+     "if now >= deadline || worker.over_cap() {\n            return (Outcome::Limited(hits), false);\n        }",
+     "if now >= deadline {\n            deadline = now + Duration::from_secs(3600);\n        }\n        if worker.over_cap() {\n            return (Outcome::Limited(hits), false);\n        }",
      POOL, "a_stuck_chapter"),
     ("a dead worker fails the whole search", WORKER,
      "Ok(_) | Err(RecvTimeoutError::Disconnected) => {\n                return (Outcome::Limited(hits), false);\n            }",
      "Ok(_) | Err(RecvTimeoutError::Disconnected) => {\n                run.end_early(SearchEnd::Failed(START_FAILED.to_owned()));\n                return (Outcome::Limited(hits), false);\n            }",
      POOL, "an_outside_kill"),
-    ("no memory cap", WORKER, "check(libc::setrlimit(libc::RLIMIT_AS, &memory))?;", "let _ = memory;", POOL, "allocation_cap"),
+    ("no memory cap", WORKER, "if unsafe { libc::setrlimit(libc::RLIMIT_AS, &memory) } == -1 {\n        return Err(io::Error::last_os_error());\n    }", "let _ = memory;", POOL, "allocation_cap"),
     ("both parent-death layers removed", WORKER,
      "check(libc::prctl(\n            libc::PR_SET_PDEATHSIG,\n            libc::SIGKILL as libc::c_ulong,\n        ))?;",
-     "check(0)?;", POOL, "a_parent_killed", ("unsafe { libc::_exit(0) };", "loop { std::thread::park(); }")),
+     "check(0)?;", POOL, "a_parent_killed", ("        unsafe { libc::_exit(0) };\n    });\n    incoming", "        loop { std::thread::park(); }\n    });\n    incoming")),
     ("regex hits lose their order inside the pool", WORKER, "run.put(position, outcome);", "run.put(position.saturating_sub(1), outcome);", POOL, "reading_order"),
     ("the worker keeps the parent's other files", WORKER, "check(libc::dup2(book_fd, BOOK_FD))?;", "check(libc::dup2(book_fd, BOOK_FD))?; check(libc::fcntl(0, libc::F_SETFD, 0))?; libc::open(c\"/dev/null\".as_ptr(), 0);", POOL, "a_worker_has_only"),
     ("a stale hit is not reported", PANE, "if (target && !sameRev(target.rev, chapter.rev)) {", "if (false) {", E2E, "saving_then_clicking"),
@@ -54,15 +54,14 @@ MUTATIONS = [
     ("the pane search ignores Match case", PANE, "searchStart(id, { text, regex: regexMode, caseSensitive: matchCase(),", "searchStart(id, { text, regex: regexMode, caseSensitive: regexMode,", E2E, "a_lowercase_regex"),
     ("Match case is not saved", "app/ui/prefs.js", "change({ matchCase: !prefs.matchCase });", "show({ matchCase: !prefs.matchCase });", E2E, "a_lowercase_regex"),
     ("the counter does not say chapters", MODEL, "searched`,", "`,", None, ""),
-    ("rows of the old search stay after a new query", PANE, "results = emptyResults(text.length === 0 ? 'idle' : 'running', scope);", "results.phase = text.length === 0 ? 'idle' : 'running';", E2E, "a_new_query"),
+    ("rows of the old search stay after a new query", PANE, "results = emptyResults(text.length === 0 ? 'idle' : 'running', wire, range);", "results.phase = text.length === 0 ? 'idle' : 'running';", E2E, "a_new_query"),
     ("from is ignored", SEARCH, "(here.0 as usize).min(len)..len", "0..len", CORE, "from_here"),
     ("up to leaves out the current chapter", SEARCH, "0..(here.0 as usize + 1).min(len)", "0..(here.0 as usize).min(len)", CORE, "up_to_here"),
-    ("the pane always sends the whole book", PANE, "wholeWord: false }, wireOf(scope));", "wholeWord: false }, WHOLE_BOOK);", E2E, "the_range_switch"),
-    ("the status hides the scope", MODEL, "scanned: `${SCOPE_COPY[results.scope.kind].lead(results.scope.name)}", "scanned: `", None, ""),
-    ("reopen keeps scoped rows", PANE, "if (open && results.scope.kind !== 'whole') dropScopedResults();", "", E2E, "reopening"),
-    ("jumping to a place leaves the switch labels behind", MAIN, "  search.placeChanged();\n", "", E2E, "the_range_switch"),
-    ("clicking the active side keeps the old place", PANE, "if (sameScope(scope, results.scope)) return;", "if (scope.kind === results.scope.kind) return;", E2E, "the_range_switch"),
-    ("Rerun moves to the reader's place", PANE, "      start(results.scope);\n      recordOnEnd = true;", "      start();\n      recordOnEnd = true;", E2E, "the_range_switch"),
+    ("the pane always sends the whole book", PANE, "wholeWord: false }, wire);", "wholeWord: false }, WHOLE_BOOK);", E2E, "a_capped_search_searches_only"),
+    ("the status hides the scope", MODEL, "const placeholder = SCOPE_COPY[kindOf(range)].search(range.name);", "const placeholder = SCOPE_COPY.whole.search(range.name);", None, ""),
+    ("jumping to a place leaves the switch labels behind", MAIN, "  search.placeChanged();\n", "", E2E, "before_and_after_filter"),
+    ("clicking the chapter button keeps the old place", PANE, "hereButton.addEventListener('click', () => setRange(reanchored(range, hereNow())));", "hereButton.addEventListener('click', () => setRange(range));", E2E, "before_and_after_filter"),
+    ("Rerun moves to the reader's place", PANE, "      start(results.scope);\n      recordOnEnd = true;", "      start();\n      recordOnEnd = true;", E2E, "a_capped_search_searches_only"),
 ]
 
 
@@ -87,7 +86,7 @@ def check(target, test):
         ok, output = run("cargo build --release -p jadeslip --features e2e && cargo build --release -p jadeslip-worker", "target/e2e")
         if not ok:
             return None, output
-        return run(f"timeout -k 5 300 tests/e2e/headless.sh cargo test --release -p jadeslip-e2e --test {binary} -- --ignored --test-threads=1 {test}")
+        return mutants.e2e(binary, test)
     return run(f"timeout -k 5 300 cargo test -p jadeslip-{crate} --test {binary} {test}")
 
 
@@ -99,8 +98,8 @@ def main():
         original = path.read_text()
         changed = original
         for before, after in [(old, new), *extra]:
-            if before not in changed:
-                print(f"BROKEN   {name}: the code to change was not found: {before[:40]}")
+            if changed.count(before) != 1:
+                print(f"BROKEN   {name}: the code to change occurs {changed.count(before)} times: {before[:40]}")
                 broken += 1
                 changed = None
                 break

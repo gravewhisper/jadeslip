@@ -1,6 +1,6 @@
 import sys
 
-from mutants import ROOT, chosen, lib_tests, node_tests, not_run, run, test_file
+from mutants import ROOT, chosen, e2e, lib_tests, node_tests, not_run, run, test_file
 
 ANCHOR = "crates/core/src/anchor.rs"
 LIBRARY = "crates/core/src/library.rs"
@@ -41,7 +41,7 @@ MUTATIONS = [
     ("the contents page reverts alone", COMMIT, "if is_package {", "if false {", CORE, "manage::tests::the_contents_page"),
     ("a quote in an id breaks the tag", LINKS, """raw.replace('"', "&quot;")""", "raw.to_owned()", CORE, "manage::tests::delete_unwraps"),
     ("a book switch keeps old questions", MAIN, "  if (chapters.isAsking()) chapters.cancelAsking();\n  if (revert.isAsking()) revert.cancel();\n", "", APP, "a_book_switch"),
-    ("the picker lets keys through", MAIN, "if (picking || applier.isBusy()", "if (applier.isBusy()", APP, "a_book_switch"),
+    ("the picker lets keys through", MAIN, "if (picking || duplicate ||", "if (duplicate ||", APP, "a_book_switch"),
     ("a selection follows to another chapter", MAIN, "  marks.forgetSelection();\n", "", APP, "marks_survive"),
     ("the last book opened does not lead", SHELF_MODEL, "opened: { label: 'Last opened', compare: (a, b) => b.touchedAt - a.touchedAt", "opened: { label: 'Last opened', compare: (a, b) => a.touchedAt - b.touchedAt", APP, "the_shelf_leads"),
     ("a warning is hidden behind the done toast", "app/ui/chapters.js", "            await finish(result);\n            if (result.warnings.length > 0) showToast(result.warnings.join(' '));", "            if (result.warnings.length > 0) showToast(result.warnings.join(' '));\n            await finish(result);", APP, "a_mounted_linking"),
@@ -49,7 +49,7 @@ MUTATIONS = [
     ("a damaged library is lost, not set aside", LIBRARY, "None => {\n                    set_aside(&path);\n                    Records::new()", "None => {\n                    Records::new()", CORE, "library::tests::a_bad_record"),
     ("the shelf is keyed by the raw fingerprint", LIBRARY, "let key = BookKey::of(&book.identity());\n        let at = now_ms();", "let key = BookKey::of(&summary.fingerprint);\n        let at = now_ms();", CORE, "library::tests::a_package_edit"),
     ("another window's record is lost", LIBRARY, "*records = fresh;", "let _ = fresh;", CORE, "library::tests::a_write_keeps"),
-    ("the writing point follows reading", LIBRARY, "if writing {\n                    entry.write_point = Some(point.clone());\n                }", "entry.write_point = Some(point.clone());", CORE, "library::tests::reading_and_writing"),
+    ("the writing point follows reading", LIBRARY, "if writing {\n                entry.write_point = Some(point.clone());\n            }", "entry.write_point = Some(point.clone());", CORE, "library::tests::reading_and_writing"),
     ("an export can replace the book", COMMIT, "if fs::canonicalize(dest).is_ok_and(|found| found == self.path) {", "if false {", CORE, "library::tests::an_export"),
     ("delete leaves inbound links", COMMIT, "for chapter in rewritten {\n                record.linking.push(chapter.window);\n                link_writes.push((chapter.name, chapter.bytes));\n            }", "let _ = rewritten;", CORE, "manage::tests::delete_unwraps"),
     ("undo skips the linking chapters", COMMIT, "writes.push((name, now));", "let _ = (name, now);", CORE, "manage::tests::unwrap_then_undo"),
@@ -66,16 +66,16 @@ MUTATIONS = [
     ("the shelf reads each book at launch", APP_LIBRARY, "    library\n        .shelf()\n        .into_iter()\n        .map(|(key, entry)| ShelfRow {", "    library\n        .shelf()\n        .into_iter()\n        .inspect(|(_, entry)| {\n            let _ = std::fs::read(&entry.path);\n        })\n        .map(|(key, entry)| ShelfRow {", APP, "launch_opens_no_epub"),
     ("a new UI file is not served", SCHEMES, "    (\n        \"shelf-model.js\",\n        \"text/javascript; charset=utf-8\",\n        include_bytes!(\"../ui/shelf-model.js\"),\n    ),\n", "", APP, "launch_opens_no_epub"),
     ("the Library button skips the unsaved prompt", MAIN, "function goLibrary() {\n  flushDirty();\n  return requestWholeBook(async () => {", "function goLibrary() {\n  flushDirty();\n  return (async (run) => run())(async () => {", APP, "leaving_for_the_shelf"),
-    ("the place is not saved on close", MAIN, "    places.flush().finally(() => closeWindow());\n  });\n  window.addEventListener('ss-book-dropped'", "    closeWindow();\n  });\n  window.addEventListener('ss-book-dropped'", APP, "the_place_is_saved"),
+    ("the place is not saved on close", MAIN, "    places.flushWhenStill().finally(() => closeWindow());\n  });\n  window.addEventListener('ss-book-dropped'", "    closeWindow();\n  });\n  window.addEventListener('ss-book-dropped'", APP, "the_place_is_saved"),
     ("the shelf ignores the arrows", SHELF, "      chosen = key;\n      mark(key, true);", "      mark(key, true);", APP, "the_shelf_leads"),
     ("the place is named by position", SHELF_MODEL, "    line: label ? `${label}.` : `${chapters}.`,", "    line: `Chapter ${count(book.read.ordinal)} of ${count(book.chapters)}.`,", NODE, "the_edit_machine"),
-    ("a removed book forgets its place", LIBRARY, "                read_capped(&stash)\n                    .ok()\n                    .flatten()\n                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())\n                    .unwrap_or_else(", "                None.unwrap_or_else(", CORE, "library::tests::a_removed_book"),
-    ("a failed trash keeps what already moved", LIBRARY, "                        rollback(moved);\n                        return Err(trash_failed(\"Jadeslip's data for this book\", &error));", "                        return Err(trash_failed(\"Jadeslip's data for this book\", &error));", CORE, "library::tests::a_data_folder"),
+    ("a removed book forgets its place", LIBRARY, "        read_capped(&self.stash_path(key))\n            .ok()\n            .flatten()\n            .and_then(|bytes| serde_json::from_slice(&bytes).ok())\n", "        None\n", CORE, "library::tests::a_removed_book"),
+    ("a failed trash keeps what already moved", LIBRARY, "                        return Err(put_back(\n                            moved,\n                            trash_failed(\"Jadeslip's data for this book\", &error),\n                        ));", "                        return Err(trash_failed(\"Jadeslip's data for this book\", &error));", CORE, "library::tests::a_data_folder"),
     ("another book's alias goes to the trash", LIBRARY, ".is_some_and(|root| BookKey::of(&crate::Fingerprint(root.0)) == key)", ".is_some_and(|_| true)", CORE, "library::tests::removing_with"),
     ("words are counted for every book", LIBRARY, "let Some(entry) = self.entry(key).filter(|entry| entry.own) else {\n            return Ok(false);\n        };\n        if entry.words", "let Some(entry) = self.entry(key) else {\n            return Ok(false);\n        };\n        if entry.words", CORE, "library::tests::a_stale_reader"),
     ("the folder comes from the webview", APP_LIBRARY, "        crate::external::reveal(folder);", "        crate::external::reveal(std::path::Path::new(&key));", APP, "the_book_menu"),
     ("the revert list hides deleted chapters", REVERT, "restores.replaceChildren(...deleted.map((row) => {", "restores.replaceChildren(...[].map((row) => {", APP, "revert_restores"),
-    ("the book is not reloaded after a revert", REVERT, "await bookReshaped(result);\n        return {", "return {", APP, "revert_restores"),
+    ("the book is not reloaded after a revert", REVERT, "await bookReshaped(result);\n      return {", "return {", APP, "revert_restores"),
     ("a mark jump does not highlight", MAIN, "return goTo(row.ix, null, { hit: { range: row.range }, rev: row.rev });", "return goTo(row.ix);", APP, "marks_survive"),
     ("a note goes in the page as markup", MARKS, "text.textContent = row.note ?? (row.quote || 'Bookmark');", "text.innerHTML = row.note ?? (row.quote || 'Bookmark');", APP, "hostile_note"),
     ("a shelf title goes in the page as markup", SHELF, "  if (text !== undefined) node.textContent = text;", "  if (text !== undefined) node.innerHTML = text;", APP, "hostile_note"),
@@ -122,7 +122,7 @@ def check(suite, test):
     ok, output = build_app()
     if not ok:
         return None, output
-    return run(f"timeout -k 5 300 tests/e2e/headless.sh cargo test --release -p jadeslip-e2e --test {suite} -- --ignored --test-threads=1 {test}")
+    return e2e(suite, test)
 
 
 def main():

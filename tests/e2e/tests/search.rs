@@ -1,7 +1,7 @@
-use serde_json::{Value, json};
 use jadeslip_e2e::{
     App, KEY_ESCAPE, MASK_CTRL, generated_book, largest_real_book, repo_root, scratch_dir,
 };
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -425,12 +425,21 @@ fn ctrl_f_opens_the_pane_and_typing_streams_results_that_navigate_and_highlight(
             && now["current"].as_array().unwrap().is_empty()
     });
     assert_eq!(cleared["domRows"], 0);
-    assert_eq!(cleared["recentShown"], true, "the clicked search is listed as recent");
+    assert_eq!(
+        cleared["recentShown"], true,
+        "the clicked search is listed as recent"
+    );
     app.key(KEY_ESCAPE);
-    let list_closed = wait_for(&mut app, "Esc to close the recent list", Duration::from_secs(3), |now| {
-        now["recentShown"] == false
-    });
-    assert_eq!(list_closed["open"], true, "the first Esc closes only the list");
+    let list_closed = wait_for(
+        &mut app,
+        "Esc to close the recent list",
+        Duration::from_secs(3),
+        |now| now["recentShown"] == false,
+    );
+    assert_eq!(
+        list_closed["open"], true,
+        "the first Esc closes only the list"
+    );
     app.key(KEY_ESCAPE);
     wait_for(
         &mut app,
@@ -563,6 +572,50 @@ fn a_hundred_thousand_results_stay_smooth_and_the_list_keeps_few_rows() {
     assert!(frames["p99"].as_f64().unwrap() < 3.0 * FRAME_MS, "{frames}");
     assert!(state(&mut app)["errors"].as_array().unwrap().is_empty());
     app.close();
+}
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh"]
+fn a_capped_search_searches_only_the_later_chapters_when_earlier_is_unticked() {
+    let mut app = launch(&generated_book("large-h1-p"));
+    app.key_with(KEY_F, MASK_CTRL);
+    wait_for(&mut app, "the pane", Duration::from_secs(3), |now| {
+        now["open"] == true
+    });
+    set_query(&mut app, "the");
+    let capped = wait_for(&mut app, "the cap", Duration::from_secs(60), |now| {
+        now["footer"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Results stop at")
+            && finished(now)
+    });
+    assert_eq!(footer_count(&capped), 100_000);
+    go_to(&mut app, 5_999);
+    tick(&mut app, "before", false);
+    let later = wait_for(
+        &mut app,
+        "the search of the last chapter",
+        Duration::from_secs(60),
+        finished,
+    );
+    assert_only_the_last_chapter(&later);
+    go_to(&mut app, 10);
+    app.js("document.getElementById('search-action').click()");
+    let rerun = wait_for(&mut app, "the rerun", Duration::from_secs(60), finished);
+    assert_only_the_last_chapter(&rerun);
+    assert!(state(&mut app)["errors"].as_array().unwrap().is_empty());
+    app.close();
+}
+
+fn assert_only_the_last_chapter(now: &Value) {
+    assert_eq!(now["scanned"], "1 of 1 chapter searched");
+    let rows = now["rows"].as_array().unwrap();
+    assert!(!rows.is_empty(), "the last chapter's matches show");
+    assert!(
+        rows.iter().all(|row| row_chapter(row) == 6_000),
+        "only the last chapter was searched"
+    );
 }
 
 #[test]
@@ -1154,11 +1207,24 @@ fn a_lowercase_regex_finds_capitals_until_match_case_is_on_and_the_choice_surviv
     app.js("window.__s.clickCase()");
     wait_case(&mut app, "true");
     let plain_exact = search_mode_and_wait(&mut app, false, "zephyrquill");
-    assert_eq!(footer_count(&plain_exact), exact, "{}", plain_exact["footer"]);
+    assert_eq!(
+        footer_count(&plain_exact),
+        exact,
+        "{}",
+        plain_exact["footer"]
+    );
     let regex_exact = search_mode_and_wait(&mut app, true, "zephyrquill");
-    assert_eq!(footer_count(&regex_exact), exact, "{}", regex_exact["footer"]);
+    assert_eq!(
+        footer_count(&regex_exact),
+        exact,
+        "{}",
+        regex_exact["footer"]
+    );
     for row in regex_exact["rows"].as_array().unwrap() {
-        assert_eq!(row["mark"], "zephyrquill", "Match case shows only the typed case");
+        assert_eq!(
+            row["mark"], "zephyrquill",
+            "Match case shows only the typed case"
+        );
     }
     wait_prefs(&data, "\"matchCase\":true");
     assert!(state(&mut app)["errors"].as_array().unwrap().is_empty());
@@ -1173,13 +1239,24 @@ fn a_lowercase_regex_finds_capitals_until_match_case_is_on_and_the_choice_surviv
     });
     wait_case(&mut again, "true");
     let kept = search_mode_and_wait(&mut again, true, "zephyrquill");
-    assert_eq!(footer_count(&kept), exact, "Match case after a relaunch: {}", kept["footer"]);
+    assert_eq!(
+        footer_count(&kept),
+        exact,
+        "Match case after a relaunch: {}",
+        kept["footer"]
+    );
     again.js("window.__s.clickCase()");
     wait_case(&mut again, "false");
-    let wide = wait_for(&mut again, "the rerun without case", Duration::from_secs(60), |now| {
-        finished(now) && footer_count(now) == ignoring
-    });
-    assert_eq!(wide["value"], "zephyrquill", "turning Match case off reruns the same query");
+    let wide = wait_for(
+        &mut again,
+        "the rerun without case",
+        Duration::from_secs(60),
+        |now| finished(now) && footer_count(now) == ignoring,
+    );
+    assert_eq!(
+        wide["value"], "zephyrquill",
+        "turning Match case off reruns the same query"
+    );
     wait_prefs(&data, "\"matchCase\":false");
     assert!(state(&mut again)["errors"].as_array().unwrap().is_empty());
     again.close();
@@ -1201,12 +1278,17 @@ fn the_top_counter_counts_chapters_and_the_footer_counts_matches() {
     });
     let done = search_and_wait(&mut app, "quillmarble");
     assert_eq!(done["scanned"], "6,000 of 6,000 chapters searched");
-    assert_eq!(done["scannedFits"], true, "the chapter counter is not cut off");
+    assert_eq!(
+        done["scannedFits"], true,
+        "the chapter counter is not cut off"
+    );
     let matches = format!("{} matches.", fmt_count(want));
     assert_eq!(done["footer"], matches.as_str());
     app.key(jadeslip_e2e::KEY_ENTER);
     let stepped = wait_for(&mut app, "the first match", Duration::from_secs(5), |now| {
-        now["footer"].as_str().is_some_and(|text| text.starts_with("Match 1 of"))
+        now["footer"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Match 1 of"))
     });
     assert_eq!(
         stepped["footer"],
@@ -1258,19 +1340,23 @@ fn tick(app: &mut App, side: &str, on: bool) -> Value {
 }
 
 fn whole_done(app: &mut App) -> Value {
-    wait_for(app, "the whole-book search", Duration::from_secs(60), |now| {
-        now["action"] == "Rerun"
-            && now["scanned"]
-                .as_str()
-                .is_some_and(|scanned| scanned == "6,000 of 6,000 chapters searched")
-    })
+    wait_for(
+        app,
+        "the whole-book search",
+        Duration::from_secs(60),
+        |now| {
+            now["action"] == "Rerun"
+                && now["scanned"]
+                    .as_str()
+                    .is_some_and(|scanned| scanned == "6,000 of 6,000 chapters searched")
+        },
+    )
 }
 
 fn assert_filtered_in_place(now: &Value) {
     assert_eq!(now["action"], "Rerun", "no search started");
     assert_eq!(
-        now["scanned"],
-        "6,000 of 6,000 chapters searched",
+        now["scanned"], "6,000 of 6,000 chapters searched",
         "the rows come from the finished whole-book search"
     );
     assert!(
@@ -1383,7 +1469,10 @@ fn before_and_after_filter_the_whole_book_results_without_searching_again() {
     assert_filtered_in_place(&anchored);
     assert_eq!(anchored["range"]["here"]["label"], format!("Ch. {later}"));
     assert_eq!(anchored["range"]["here"]["disabled"], true);
-    assert_eq!(shown_total(&anchored), truth_side(&facts, |ix| ix + 1 >= later));
+    assert_eq!(
+        shown_total(&anchored),
+        truth_side(&facts, |ix| ix + 1 >= later)
+    );
 
     let only = tick(&mut app, "after", false);
     assert_filtered_in_place(&only);

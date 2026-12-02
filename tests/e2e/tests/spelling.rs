@@ -1,6 +1,6 @@
-use serde_json::{Value, json};
 use jadeslip_e2e::{App, KEY_ENTER, KEY_ESCAPE, generated_book, real_books, scratch_dir};
 use jadeslip_fixtures::spelling::{self, BRITISH_IN_PROSE, PLANTED};
+use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -263,9 +263,7 @@ fn planted_typos_are_marked_on_mount_without_touching_the_dom_or_the_book() {
     let book = spelling_book();
     let before = sha(&book);
     let mut command = Command::new(jadeslip_e2e::e2e_binary());
-    command
-        .arg(&book)
-        .env("JADESLIP_E2E_SPELL_DELAY_MS", "700");
+    command.arg(&book).env("JADESLIP_E2E_SPELL_DELAY_MS", "700");
     let mut app = App::spawn(command, &[]);
     ready(&mut app);
     assert_eq!(app.js("window.__s.has()"), json!(false));
@@ -379,9 +377,7 @@ fn a_slow_check_does_not_hold_back_first_text() {
 fn a_turned_away_chapter_never_paints_and_the_last_one_does() {
     let book = spelling_book();
     let mut command = Command::new(jadeslip_e2e::e2e_binary());
-    command
-        .arg(&book)
-        .env("JADESLIP_E2E_SPELL_DELAY_MS", "400");
+    command.arg(&book).env("JADESLIP_E2E_SPELL_DELAY_MS", "400");
     let mut app = App::spawn(command, &[]);
     ready(&mut app);
     app.js(&format!("window.__s.go({})", spelling::LINES));
@@ -582,6 +578,33 @@ fn a_word_typed_inside_code_stays_unmarked() {
 
 #[test]
 #[ignore = "real app on a headless output"]
+fn a_word_typed_inside_a_french_passage_stays_unmarked() {
+    let book = spelling_book();
+    let mut app = open(&book);
+    go(&mut app, spelling::TAGGED);
+    assert_eq!(words(&mut app), Vec::<String>::new());
+    enter_edit(&mut app);
+    assert_eq!(app.js("window.__s.caretAfter('lanterne')"), json!(true));
+    app.type_text(" qiuckz");
+    wait_until(&mut app, "the typing lands inside the passage", |app| {
+        app.js("window.__s.text()")
+            .as_str()
+            .is_some_and(|text| text.contains("lanterne qiuckz"))
+    });
+    assert_eq!(app.js("window.__s.caretAfter('password')"), json!(true));
+    app.type_text(" qiuckly");
+    wait_words(&mut app, &["qiuckly"]);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(
+        words(&mut app),
+        ["qiuckly"],
+        "the French passage stays unmarked"
+    );
+    app.close();
+}
+
+#[test]
+#[ignore = "real app on a headless output"]
 fn an_old_revision_gets_no_marks() {
     let book = spelling_book();
     let mut app = open(&book);
@@ -679,7 +702,11 @@ fn marks_come_on_mount_from_the_shelf_after_a_chapter_switch_and_after_a_revert(
     });
     click_id(&mut app, "go-library");
     wait_until(&mut app, "the shelf", on_shelf);
-    assert_eq!(words(&mut app), Vec::<String>::new(), "the closed book's marks stay registered");
+    assert_eq!(
+        words(&mut app),
+        Vec::<String>::new(),
+        "the closed book's marks stay registered"
+    );
     click_id(&mut app, "hero-go");
     wait_words(&mut app, &prose_marks());
     app.close();
@@ -1006,6 +1033,29 @@ fn a_book_in_another_language_is_checked_with_its_installed_dictionary_and_can_b
     again.type_text(" qiuckzz ");
     wait_words(&mut again, &[LEFT_OUT, "qiuckzz"]);
     again.close();
+}
+
+#[test]
+#[ignore = "real app on a headless output"]
+fn spelling_turned_off_while_a_check_is_out_paints_nothing() {
+    let book = spelling_book();
+    let data = unique_dir("off-mid-check").join("data");
+    let mut app = App::launch_with_data_env(
+        Some(&book),
+        &data,
+        &[("JADESLIP_E2E_SPELL_DELAY_MS", Path::new("1500"))],
+    );
+    ready(&mut app);
+    open_spelling_prefs(&mut app);
+    click_id(&mut app, "prefs-spelling-off");
+    wait_saved_spelling(&mut app, &data, false);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        words(&mut app),
+        Vec::<String>::new(),
+        "the check sent before the switch painted its marks"
+    );
+    app.close();
 }
 
 #[test]

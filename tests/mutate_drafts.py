@@ -9,15 +9,15 @@ MUTATIONS = [
     ("stale base accepted", DRAFT, "if self.read().rev_of(ix)? != edits.base {", "if false {"),
     ("book hash ignored", DRAFT, ".is_ok_and(|hash| parse_hex(&stored.book) == Some(hash));", ".is_ok_and(|_| true);"),
     ("chapter rev ignored", DRAFT, "same_file && self.read().rev_of(stored.chapter).ok() == Some(stored.edits.base)", "same_file"),
-    ("unrecovered draft overwritten", DRAFT, "if !self.draft_claimed.load(Ordering::SeqCst) && path.exists() {", "if false {"),
-    ("empty edits written", DRAFT, "if edits.changes.is_empty() {\n            remove(&path)?;", "if false {\n            remove(&path)?;"),
+    ("unrecovered draft overwritten", DRAFT, "dir.join(format!(\"{id}.json\"))", "dir.join(\"draft.json\")"),
+    ("empty edits written", DRAFT, "if edits.changes.is_empty() {\n            return Ok(self.remove_own(&state)?);", "if false {\n            return Ok(self.remove_own(&state)?);"),
     ("written in place", DRAFT, "write_file(&path, &bytes)?;", "fs::write(&path, &bytes)?;"),
     ("cut-off temps kept", DRAFT, "if file.starts_with(&prefix) && file.ends_with(\".tmp\") {", "if false {"),
-    ("recover does not claim", DRAFT, "self.draft_claimed.store(true, Ordering::SeqCst);\n        Ok((stored.chapter", "Ok((stored.chapter"),
-    ("discard keeps the file", DRAFT, "remove(&self.draft_path())?;\n        self.draft_claimed.store(true, Ordering::SeqCst);\n        Ok(())", "self.draft_claimed.store(true, Ordering::SeqCst);\n        Ok(())"),
-    ("save drops an unrecovered draft", DRAFT, "if self.draft_claimed.load(Ordering::SeqCst) {\n            let _ = remove", "if true {\n            let _ = remove"),
-    ("save keeps the draft", COMMIT, "        self.drop_draft_locked();\n", ""),
-    ("hash not refreshed by a save", COMMIT, "        state.hash = Some(hash);\n", ""),
+    ("recover does not claim", DRAFT, "fs::rename(json_of(&dir, &id), own).map_err(|_| no_longer_fits())?;", "let _ = own;"),
+    ("discard keeps the file", DRAFT, "    remove_quietly(&json_of(dir, id))?;\n", ""),
+    ("save drops an unrecovered draft", DRAFT, "let _ = self.remove_own(state);", "let _ = self.remove_own(state);\n        for (id, _) in left_behind(&self.drafts_dir(), None) {\n            let _ = forget(&self.drafts_dir(), &id);\n        }"),
+    ("save keeps the draft", COMMIT, "        self.drop_draft_locked(&state);\n", ""),
+    ("hash not refreshed by a save", COMMIT, "        state.hash = hash;\n", ""),
     ("damaged draft read as absent", DRAFT, "Err(_) => return Found::Unreadable,\n    };\n    match serde_json::from_slice::<Stored<BlockEdits>>(&bytes) {\n        Ok(stored) if stored.version == DRAFT_VERSION => Found::Stored(stored),\n        _ => Found::Unreadable,", "Err(_) => return Found::Unreadable,\n    };\n    match serde_json::from_slice::<Stored<BlockEdits>>(&bytes) {\n        Ok(stored) if stored.version == DRAFT_VERSION => Found::Stored(stored),\n        _ => Found::Absent,"),
 ]
 
@@ -54,4 +54,5 @@ def main():
     sys.exit(1 if survived else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()
