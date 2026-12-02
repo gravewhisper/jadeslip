@@ -179,6 +179,12 @@ fn bracketed_words_are_text_only_where_a_damaged_document_has_a_known_root() {
         "<html><p>&lt;Level Up!&gt; &lt;Skill: Fireball&gt; &lt;I won!&gt; <svg:rect/> <B>b</B> &lt;/Status&gt;</html>"
     );
     assert_eq!(
+        fixed(
+            "<html><p><Stop> <svg><linearGradient><stop/></linearGradient><STOP/><o:Template/></svg></html>"
+        ),
+        "<html><p>&lt;Stop&gt; <svg><linearGradient><stop/></linearGradient><STOP/><o:Template/></svg></html>"
+    );
+    assert_eq!(
         trace("<html><p><img src=x\n</p><p>a</html>").0,
         "<html><p><img src=x <= p=/></p><p>a</p></html>"
     );

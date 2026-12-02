@@ -1512,7 +1512,16 @@ const ATTACK_TABLE: &[(&str, Proof)] = &[
         gone_kept(&["onerror", "pwned", "src="], &["<img"]),
     ),
     ("soup_script_upper", gone(&["script", "pwned"])),
-    ("soup_script_mixed", gone(&["script", "pwned"])),
+    (
+        "soup_script_mixed",
+        Proof {
+            gone: &["<script"],
+            text_only: &["&lt;ScRiPt&gt;", "pwned"],
+            kept: &[],
+            link: None,
+            inert_because: "",
+        },
+    ),
     ("soup_script_slash", gone(&["<script", "pwned"])),
     ("soup_script_unclosed", gone(&["<script", "pwned"])),
     ("soup_nul_in_tag", as_text(&["pwned"])),

@@ -101,13 +101,13 @@ pub(crate) fn class_of(local_name: &str) -> ElementClass {
 }
 
 const UNCLASSED_ELEMENTS: &[&str] = &[
-    "altglyph",
-    "altglyphdef",
-    "altglyphitem",
+    "altGlyph",
+    "altGlyphDef",
+    "altGlyphItem",
     "animate",
-    "animatecolor",
-    "animatemotion",
-    "animatetransform",
+    "animateColor",
+    "animateMotion",
+    "animateTransform",
     "annotation",
     "annotation-xml",
     "basefont",
@@ -115,7 +115,7 @@ const UNCLASSED_ELEMENTS: &[&str] = &[
     "blink",
     "case",
     "circle",
-    "clippath",
+    "clipPath",
     "color-profile",
     "content",
     "cursor",
@@ -125,42 +125,42 @@ const UNCLASSED_ELEMENTS: &[&str] = &[
     "discard",
     "element",
     "ellipse",
-    "feblend",
-    "fecolormatrix",
-    "fecomponenttransfer",
-    "fecomposite",
-    "feconvolvematrix",
-    "fediffuselighting",
-    "fedisplacementmap",
-    "fedistantlight",
-    "fedropshadow",
-    "feflood",
-    "fefunca",
-    "fefuncb",
-    "fefuncg",
-    "fefuncr",
-    "fegaussianblur",
-    "feimage",
-    "femerge",
-    "femergenode",
-    "femorphology",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feImage",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
     "fencedframe",
-    "feoffset",
-    "fepointlight",
-    "fespecularlighting",
-    "fespotlight",
-    "fetile",
-    "feturbulence",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
     "filter",
     "font-face",
     "font-face-format",
     "font-face-name",
     "font-face-src",
     "font-face-uri",
-    "foreignobject",
+    "foreignObject",
     "g",
     "glyph",
-    "glyphref",
+    "glyphRef",
     "hatch",
     "hatchpath",
     "hkern",
@@ -169,7 +169,7 @@ const UNCLASSED_ELEMENTS: &[&str] = &[
     "keygen",
     "layer",
     "line",
-    "lineargradient",
+    "linearGradient",
     "listing",
     "maction",
     "maligngroup",
@@ -233,7 +233,7 @@ const UNCLASSED_ELEMENTS: &[&str] = &[
     "polyline",
     "portal",
     "progress",
-    "radialgradient",
+    "radialGradient",
     "rect",
     "search",
     "selectedcontent",
@@ -247,7 +247,7 @@ const UNCLASSED_ELEMENTS: &[&str] = &[
     "switch",
     "symbol",
     "text",
-    "textpath",
+    "textPath",
     "tref",
     "trigger",
     "tspan",
@@ -271,6 +271,12 @@ fn is_element_name(name: &str) -> bool {
             || UNCLASSED_ELEMENTS
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(local)))
+}
+
+fn is_written_as_element(name: &str) -> bool {
+    let one_case = !name.bytes().any(|byte| byte.is_ascii_uppercase())
+        || !name.bytes().any(|byte| byte.is_ascii_lowercase());
+    is_element_name(name) && (one_case || name.contains(':') || UNCLASSED_ELEMENTS.contains(&name))
 }
 
 fn is_prose(tag: &[u8], attrs: &[Attr<'_>]) -> bool {
@@ -976,7 +982,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
             .take_while(|&&byte| !is_space(byte) && byte != b'>')
             .count();
         let name = &self.src[name_start..name_start + name_len];
-        if self.brackets_can_be_text() && !is_element_name(name) {
+        if self.brackets_can_be_text() && !is_written_as_element(name) {
             self.literal_text();
             return Ok(());
         }
@@ -1068,7 +1074,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
             .take_while(|&&byte| !is_space(byte) && byte != b'/' && byte != b'>')
             .count();
         let name = &self.src[name_start..name_start + name_len];
-        if self.brackets_can_be_text() && !is_element_name(name) {
+        if self.brackets_can_be_text() && !is_written_as_element(name) {
             self.literal_text();
             return Ok(());
         }
