@@ -1,5 +1,5 @@
 {
- "sync_commit": "2744ab2dce0bab009069bef3f09721d061970589",
+ "sync_commit": "a199669c36183a2b16e1c37bec838a225cf69e11",
  "items": [
   {
    "file": "crates/core/src/commit.rs",
@@ -41,7 +41,7 @@
    "file": "crates/core/src/commit.rs",
    "owner": "Book",
    "fn": "backup_status",
-   "sha256": "185e3f76e77ad70c3414dda264e50d5fc7fb77b84e020b88139d65e15be66957"
+   "sha256": "c09d318421afdaf1b1be2ae2c9be76ecd17cb8ec72a6b19cde717e10c6da9e4d"
   },
   {
    "file": "crates/core/src/commit.rs",
