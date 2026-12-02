@@ -276,7 +276,10 @@ fn is_element_name(name: &str) -> bool {
 fn is_written_as_element(name: &str) -> bool {
     let one_case = !name.bytes().any(|byte| byte.is_ascii_uppercase())
         || !name.bytes().any(|byte| byte.is_ascii_lowercase());
-    is_element_name(name) && (one_case || name.contains(':') || UNCLASSED_ELEMENTS.contains(&name))
+    let raw_text = name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style");
+    raw_text
+        || is_element_name(name)
+            && (one_case || name.contains(':') || UNCLASSED_ELEMENTS.contains(&name))
 }
 
 fn is_prose(tag: &[u8], attrs: &[Attr<'_>]) -> bool {
