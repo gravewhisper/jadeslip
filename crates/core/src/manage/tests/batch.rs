@@ -674,6 +674,27 @@ fn one_batch_writes_one_record_and_restore_one_rewrites_it() {
     assert_eq!(record_files(&scratch.data()).len(), 1);
 }
 
+fn v2_record(stored: &Value) -> Value {
+    let member = &stored["chapters"][0];
+    let mut chapter = member["chapter"].clone();
+    chapter.as_object_mut().unwrap().remove("batch");
+    serde_json::json!({
+        "version": 2,
+        "chapter": chapter,
+        "entry": member["entry"],
+        "bytes": member["bytes"],
+        "crc32": member["crc32"],
+        "item_id": member["item_id"],
+        "item_text": member["item_text"],
+        "row_text": member["row_text"],
+        "spine_at": member["spine_at"],
+        "prev_idref": member["prev_idref"],
+        "restore": stored["restore"],
+        "toc": member["toc"],
+        "linking": stored["linking"],
+    })
+}
+
 #[test]
 fn a_record_saved_before_batches_still_lists_and_restores_byte_equal() {
     let scratch = Scratch::new("v2-record");
@@ -690,25 +711,7 @@ fn a_record_saved_before_batches_still_lists_and_restores_byte_equal() {
     let id = managed.deleted.unwrap();
     let files = record_files(&scratch.data());
     let stored: Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
-    let member = &stored["chapters"][0];
-    let mut chapter = member["chapter"].clone();
-    chapter.as_object_mut().unwrap().remove("batch");
-    let old = serde_json::json!({
-        "version": 2,
-        "chapter": chapter,
-        "entry": member["entry"],
-        "bytes": member["bytes"],
-        "crc32": member["crc32"],
-        "item_id": member["item_id"],
-        "item_text": member["item_text"],
-        "row_text": member["row_text"],
-        "spine_at": member["spine_at"],
-        "prev_idref": member["prev_idref"],
-        "restore": stored["restore"],
-        "toc": member["toc"],
-        "linking": stored["linking"],
-    });
-    fs::write(&files[0], serde_json::to_vec(&old).unwrap()).unwrap();
+    fs::write(&files[0], serde_json::to_vec(&v2_record(&stored)).unwrap()).unwrap();
     let book = scratch.open();
     let listed = live_deleted(&book);
     assert_eq!(listed.len(), 1);
@@ -720,6 +723,61 @@ fn a_record_saved_before_batches_still_lists_and_restores_byte_equal() {
         entries_of(&fs::read(scratch.book()).unwrap()),
     );
     assert_eq!(old, new);
+    assert!(record_files(&scratch.data()).is_empty());
+}
+
+#[test]
+fn a_record_numbered_by_the_0_2_1_release_never_lands_on_a_batch() {
+    let scratch = Scratch::new("v021-numbering");
+    let book = scratch.place(&fixture("toc-ncx-only"));
+    let before = fs::read(scratch.book()).unwrap();
+    let batch = book
+        .manage(
+            ChapterOp::DeleteMany {
+                chapters: vec![ChapterIx(1), ChapterIx(2)],
+            },
+            None,
+        )
+        .unwrap()
+        .deleted
+        .unwrap();
+    let batch_file = record_files(&scratch.data()).pop().unwrap();
+    book.manage(
+        ChapterOp::Delete {
+            chapter: ChapterIx(0),
+        },
+        None,
+    )
+    .unwrap();
+    let single_file = record_files(&scratch.data())
+        .into_iter()
+        .find(|path| *path != batch_file)
+        .unwrap();
+    let stored: Value = serde_json::from_slice(&fs::read(&single_file).unwrap()).unwrap();
+    let mut old = v2_record(&stored);
+    old["chapter"]["id"] = 1.into();
+    fs::remove_file(&single_file).unwrap();
+    fs::write(
+        single_file.with_file_name("1.json"),
+        serde_json::to_vec(&old).unwrap(),
+    )
+    .unwrap();
+    let book = scratch.open();
+    let listed = live_deleted(&book);
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    assert_eq!(listed.iter().filter(|row| row.batch == batch).count(), 2);
+    book.manage(
+        ChapterOp::UndoDelete {
+            deleted: DeletedId(1),
+        },
+        None,
+    )
+    .unwrap();
+    book.manage(ChapterOp::UndoBatch { batch }, None).unwrap();
+    assert_eq!(
+        entries_of(&before),
+        entries_of(&fs::read(scratch.book()).unwrap())
+    );
     assert!(record_files(&scratch.data()).is_empty());
 }
 

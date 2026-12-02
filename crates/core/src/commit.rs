@@ -16,8 +16,9 @@ use crate::chapter::decode_source;
 use crate::edit::{AfterBlock, BlockEdits, BlockOrigin, ChapterPlan, SaveOutcome, SavedChapter};
 use crate::history::History;
 use crate::manage::{
-    ChapterOp, DeletedId, DeletedRecord, Gathered, LinkWindow, Managed, PackageChanges,
-    PackagePlan, check_plan, encode_text, hex_encode, stylesheets_of, sweep, unwrap_links,
+    ChapterOp, DeletedId, DeletedRecord, FIRST_DELETED_ID, Gathered, LinkWindow, Managed,
+    PackageChanges, PackagePlan, check_plan, encode_text, hex_encode, stylesheets_of, sweep,
+    unwrap_links,
 };
 use crate::replace::offers_between;
 use crate::search::{
@@ -866,8 +867,7 @@ impl Book {
                 .iter()
                 .flat_map(|found| std::iter::once(found.batch).chain(found.ids()))
                 .map(|id| id.0)
-                .max()
-                .unwrap_or(0);
+                .fold(FIRST_DELETED_ID.0 - 1, u64::max);
             let deleted_at = crate::backup::now();
             for (member, name) in record.chapters.iter_mut().zip(&plan.removed) {
                 let bytes = head

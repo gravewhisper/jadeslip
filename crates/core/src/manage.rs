@@ -45,6 +45,8 @@ pub struct Spot {
 #[serde(transparent)]
 pub struct DeletedId(pub u64);
 
+pub(crate) const FIRST_DELETED_ID: DeletedId = DeletedId(1 << 32);
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ChapterOp {

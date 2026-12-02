@@ -1333,7 +1333,7 @@ fn kill_op(name: &str) -> ChapterOp {
             title: "Renamed".to_owned(),
         },
         "undo" => ChapterOp::UndoDelete {
-            deleted: DeletedId(1),
+            deleted: FIRST_DELETED_ID,
         },
         _ => ChapterOp::Move {
             row: RowRef::Chapter(ChapterIx(0)),
