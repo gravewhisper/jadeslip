@@ -1190,6 +1190,47 @@ fn a_clean_applies_as_one_save_honours_exclusions_and_restores_exactly() {
     }
 }
 
+const GLUED: &str = "𝐐𝑢𝒾𝗹𝓁𝚗𝚘𝘷𝑒𝗅.𝒸𝔬𝗆";
+const GLUED_LEADING: &str = "p <anda>-n0ve1、com ";
+const DISGUISED_LINE: &str = "<p>𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel*𝒄𝗼𝑚</p>";
+
+#[test]
+fn a_clean_removes_disguised_watermarks_and_keeps_every_story_byte() {
+    let chapters = [
+        format!("<p>She closed the gate behind her.{GLUED}</p><p>The wind rose.</p>"),
+        format!("<p>{GLUED_LEADING}The river rose by morning.</anda></p>"),
+        format!("<p>The lamps went out.</p>{DISGUISED_LINE}"),
+        "<p>“Read it at quillnovel.com,” she said.</p>".to_owned(),
+    ];
+    let bodies: Vec<&str> = chapters.iter().map(String::as_str).collect();
+    let (_place, book) = Place::tiny("clean-disguised", &bodies);
+    let before: Vec<String> = (0..4).map(|ix| chapter_text(&book, ix)).collect();
+    let request = ReplaceRequest::clean(vec![CleanRule::Watermark]);
+    let shown = preview(&book, &request);
+    assert_eq!((shown.matches, shown.chapters), (3, 3));
+    let rows = rows_of(&book, &request, 100);
+    let matched: Vec<(u32, &str)> = rows
+        .iter()
+        .map(|(chapter, hit)| (chapter.0, hit.matched.trim()))
+        .collect();
+    assert_eq!(
+        matched,
+        [(0, GLUED), (1, "p -n0ve1、com"), (2, "𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel*𝒄𝗼𝑚"),]
+    );
+    let applied = apply(&book, &shown, &[]);
+    assert_eq!((applied.changes, applied.chapters), (3, 3));
+    assert_eq!(chapter_text(&book, 0), before[0].replace(GLUED, ""));
+    assert_eq!(
+        chapter_text(&book, 1),
+        before[1].replace(GLUED_LEADING, "<anda>")
+    );
+    assert_eq!(
+        chapter_text(&book, 2),
+        before[2].replace(DISGUISED_LINE, "")
+    );
+    assert_eq!(chapter_text(&book, 3), before[3]);
+}
+
 fn clean_with_titles() -> ReplaceRequest {
     ReplaceRequest::clean(vec![
         CleanRule::Watermark,

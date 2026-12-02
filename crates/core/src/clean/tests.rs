@@ -300,11 +300,144 @@ fn a_title_matches_across_apostrophes_glued_numbers_and_a_clipped_heading() {
     assert!(!hit("Chapter 2 – After Two Winters", "Chapter 2 – Two Winters Later"));
 }
 
+fn cleaned(body: &str) -> String {
+    let model = model(body);
+    let chapter = Chapter::of(&model, &DEFAULT_LIMITS).unwrap();
+    let changes = find(&chapter, ALL);
+    let source = if changes.is_empty() {
+        model.source.clone()
+    } else {
+        let (bytes, _) =
+            rewrite(&model, &chapter, &changes, &DEFAULT_LIMITS).expect("the rewrite verifies");
+        String::from_utf8(bytes).unwrap()
+    };
+    let start = source.find("<body>").unwrap() + "<body>".len();
+    let end = source.find("</body>").unwrap();
+    source[start..end].to_owned()
+}
+
 #[test]
-fn a_watermark_glued_to_story_text_keeps_the_whole_paragraph() {
+fn a_disguised_watermark_glued_to_a_sentence_goes_and_the_story_bytes_stay() {
+    for (body, kept) in [
+        (
+            "<p>She closed the gate behind her.𝐐𝑢𝒾𝗹𝓁𝚗𝚘𝘷𝑒𝗅.𝒸𝔬𝗆</p>",
+            "<p>She closed the gate behind her.</p>",
+        ),
+        (
+            "<p>“Stay,” he said. 𝚚𝘶𝒊𝓁𝓁𝗇𝑜𝘷𝗲𝘭. c𝗼m</p>",
+            "<p>“Stay,” he said.</p>",
+        ),
+        (
+            "<p>The lamps went out.please visit 𝓆𝓊𝒾𝓁𝓁𝓃𝑜𝓋ℯ𝓁.c𝐨𝓂.</p>",
+            "<p>The lamps went out.</p>",
+        ),
+        (
+            "<p>The tide turned.𝚚𝑢𝘪𝓁𝓁𝗻𝒐ѵ𝞮Ɩ.c𝒐𝓶</p>",
+            "<p>The tide turned.</p>",
+        ),
+        (
+            "<p>He bowed. Updated from qu1llnovel(.)co/m</p>",
+            "<p>He bowed.</p>",
+        ),
+        (
+            "<p>She laughed. Read latest chapters at quillnovel.com</p>",
+            "<p>She laughed.</p>",
+        ),
+        (
+            "<p>Everyone murmured again. Rêạd new chapters at quillnovel.com</p>",
+            "<p>Everyone murmured again.</p>",
+        ),
+        ("<p>Nobody answered..𝙘𝙤𝙢</p>", "<p>Nobody answered.</p>"),
+        (
+            "<p>The bell rang twice.𝑞𝘶𝑖.𝒸𝘰𝑚</p>",
+            "<p>The bell rang twice.</p>",
+        ),
+        (
+            "<p>quιllnοvεl.cοm The road bent north.</p>",
+            "<p>The road bent north.</p>",
+        ),
+        (
+            "<p>q <ink>-n0ve1、com The river rose by morning.</ink></p>",
+            "<p><ink>The river rose by morning.</ink></p>",
+        ),
+        ("<p>[STM: 31] 𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel*𝒄𝗼𝑚</p>", "<p>[STM: 31]</p>"),
+        (
+            "<p>quιllnοv1,сoМ 'That hurt,' she said.</p>",
+            "<p>'That hurt,' she said.</p>",
+        ),
+        ("<p>'Uh?'q/u/ill/n//ovel dot c//om</p>", "<p>'Uh?'</p>"),
+        (
+            "<p>He sat down. Folloow current nove\u{302}ls on qu/1ll(n)ovel(.)co/m</p>",
+            "<p>He sat down.</p>",
+        ),
+        (
+            "<p>[The broadcast ended.].com</p>",
+            "<p>[The broadcast ended.]</p>",
+        ),
+        (
+            "<p>They kept asking,&lt;sub&gt;qᴜɪʟʟ-ɴ(0)ᴠᴇʟ.ᴄᴏᴍ&lt;/sub&gt;</p>",
+            "<p>They kept asking,</p>",
+        ),
+        (
+            "<p>Story.</p><p>'ɴᴇᴡ ɴᴏᴠᴇʟ ᴄʜᴀᴘᴛᴇʀs ᴀʀᴇ ᴘᴜʙʟɪsʜᴇᴅ ᴏɴ QuillN(o)vel. ᴄᴏᴍ',</p>",
+            "<p>Story.</p>",
+        ),
+        (
+            "<p>Story.</p><p>.comq/u/ill/n0vel[.//]net'</p>",
+            "<p>Story.</p>",
+        ),
+        (
+            "<p>Story.</p><p>&lt;quill&gt;This chapter upload daily at Quill&lt;b&gt;Novel&lt;/b&gt;.com&lt;/quill&gt;</p>",
+            "<p>Story.</p>",
+        ),
+        ("<p>Nobody spoke. ,c,om </p>", "<p>Nobody spoke. </p>"),
+        (
+            "<p>*Thud, thud!*q/u/ill/n//ovel dot c//om</p>",
+            "<p>*Thud, thud!*</p>",
+        ),
+        (
+            "<p>If this is...q/u/ill/n//ovel dot c//om</p>",
+            "<p>If this is...</p>",
+        ),
+        ("<p>Story.</p><p>𝒒𝒖𝒊𝒍𝒍𝙣𝙤𝙫𝙚𝒍.𝙘𝒐𝙢</p>", "<p>Story.</p>"),
+        (
+            "<p>Story.</p><p>&lt;sub&gt;𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel.c𝙤𝙢&lt;/sub&gt;</p>",
+            "<p>Story.</p>",
+        ),
+        (
+            "<p>Story.</p><p>𝐅𝐨𝐥𝐥𝐨𝐰 𝐜𝐮𝐫𝐫𝐞𝐧𝐭 𝐧𝐨𝐯𝐞𝐥𝐬 𝐨𝐧 𝒒𝒖𝒊𝒍𝒍𝙣𝙤𝙫𝙚𝒍.𝙘𝒐𝙢.</p>",
+            "<p>Story.</p>",
+        ),
+    ] {
+        assert_eq!(cleaned(body), kept, "{body}");
+    }
+}
+
+#[test]
+fn site_names_in_the_story_and_styled_letters_stay() {
+    for body in [
+        "<p>“Go read it at quillnovel.com,” she said.</p>",
+        "<p>“Find new updates at qu1llnovel.c0m</p>",
+        "<p>He finished the novel. Com was waiting.</p>",
+        "<p>He wrote a novel.com</p>",
+        "<p>She typed quillnovel.com into the bar and waited.</p>",
+        "<p>The tax came to 1.0 net.</p>",
+        "<p>Her badge read 𝐒𝐞𝐧𝐢𝐨𝐫 𝐀𝐠𝐞𝐧𝐭.</p>",
+        "<p>𝐒𝐲𝐬𝐭𝐞𝐦: 𝐋𝐞𝐯𝐞𝐥 𝐔𝐩.</p>",
+        "<p>The sign said 𝐀.𝐂.</p>",
+        "<p>Ο Νίκος είπε καλημέρα.</p>",
+        "<p>He visited the old novelist at noon.</p>",
+        "<p>The ship was called the Novel Net.</p>",
+        "<p>Hu~~ / QuillNovel.Com</p>",
+        "<p>[HP: 310] [MP: 13.0]</p>",
+    ] {
+        assert_eq!(cleaned(body), body, "{body}");
+    }
+}
+
+#[test]
+fn a_reference_with_a_site_in_the_story_keeps_the_whole_paragraph() {
     for line in [
-        "Everyone murmured his response again. Rêạd new chapters at novelplace.com",
-        "He nodded. Read latest chapters at novelplace.com",
         "Corrections to this edition are kept at quietpress.org/fixes, and new reports are welcome.",
         "[6] Ada Moss: “Disk Failure Rates – May 2015,” diskfacts.org, May 12, 2015.",
     ] {
