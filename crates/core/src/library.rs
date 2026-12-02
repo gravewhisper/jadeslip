@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const LIBRARY_FILE: &str = "library.json";
+pub(crate) const LIBRARY_FILE: &str = "library.json";
 const MARKS_FILE: &str = "marks.json";
 const SPELLING_FILE: &str = "spelling.json";
 const COVER_FILE: &str = "cover.jpg";

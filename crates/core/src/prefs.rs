@@ -1,15 +1,17 @@
 use crate::Error;
+use crate::library::LIBRARY_FILE;
 use crate::searches::{MAX_SEARCHES_BYTES, SearchMemory};
 use crate::temp::TempFile;
 use crate::theme::{Palette, Rgb, derive};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 const PREFS_FILE: &str = "prefs.json";
 const SEARCHES_FILE: &str = "searches.json";
 const PACE_FILE: &str = "pace.json";
+const BOOKS_DIR: &str = "books";
 const MAX_PACE_BYTES: u64 = 4 << 10;
 const SLOWEST_SAVED_PACE: f64 = 30.0;
 const FASTEST_SAVED_PACE: f64 = 2000.0;
@@ -266,7 +268,7 @@ impl Default for Prefs {
             shelf_view: ShelfView::Grid,
             shelf_sort: ShelfSort::Opened,
             shelf_recent: true,
-            keep_snapshots: Keep::Forever,
+            keep_snapshots: Keep::Days90,
         }
     }
 }
@@ -308,6 +310,11 @@ pub struct Store {
     dir: PathBuf,
 }
 
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
 fn read_small(path: &Path, most: u64) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
@@ -322,17 +329,36 @@ impl Store {
 
     pub fn prefs(&self) -> Prefs {
         let path = self.dir.join(PREFS_FILE);
-        if !path.exists() {
-            return Prefs::default();
+        let kept = Prefs {
+            keep_snapshots: Keep::Forever,
+            ..Prefs::default()
+        };
+        if missing(&path) {
+            return if self.holds_books() {
+                kept
+            } else {
+                self.first_launch()
+            };
         }
         read_small(&path, MAX_FILE_BYTES)
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .filter(serde_json::Value::is_object)
             .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or(Prefs {
-                keep_snapshots: Keep::Forever,
-                ..Prefs::default()
-            })
+            .unwrap_or(kept)
+    }
+
+    fn holds_books(&self) -> bool {
+        !missing(&self.dir.join(LIBRARY_FILE))
+            || std::fs::read_dir(self.dir.join(BOOKS_DIR)).map_or_else(
+                |error| error.kind() != ErrorKind::NotFound,
+                |mut entries| entries.next().is_some(),
+            )
+    }
+
+    fn first_launch(&self) -> Prefs {
+        let fresh = Prefs::default();
+        let _ = self.set_prefs(&fresh);
+        fresh
     }
 
     pub fn set_prefs(&self, prefs: &Prefs) -> Result<(), Error> {
@@ -739,9 +765,55 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_store_keeps_every_point() {
-        let store = Store::new(scratch("keep-fresh"));
-        assert_eq!(store.prefs().keep_snapshots, Keep::Forever);
+    fn a_new_install_starts_at_ninety_days_and_keeps_it_once_books_arrive() {
+        let dir = scratch("keep-fresh");
+        assert_eq!(Store::new(dir.clone()).prefs().keep_snapshots, Keep::Days90);
+        std::fs::create_dir_all(dir.join(BOOKS_DIR).join("0f")).unwrap();
+        std::fs::write(dir.join(LIBRARY_FILE), b"{}").unwrap();
+        let later = Store::new(dir).prefs();
+        assert_eq!(later.keep_snapshots, Keep::Days90);
+        assert_eq!(later, Prefs::default());
+    }
+
+    #[test]
+    fn a_data_folder_from_before_with_no_prefs_file_keeps_every_point() {
+        let with_history = scratch("keep-old-books");
+        std::fs::create_dir_all(with_history.join(BOOKS_DIR).join("0f/history")).unwrap();
+        let with_shelf = scratch("keep-old-shelf");
+        std::fs::write(with_shelf.join(LIBRARY_FILE), b"{}").unwrap();
+        for dir in [with_history, with_shelf] {
+            assert_eq!(
+                Store::new(dir.clone()).prefs().keep_snapshots,
+                Keep::Forever
+            );
+            assert_eq!(Store::new(dir).prefs().keep_snapshots, Keep::Forever);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prefs_file_that_cannot_be_opened_keeps_every_point() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("keep-unreadable");
+        let path = dir.join(PREFS_FILE);
+        std::fs::write(&path, br#"{"theme":"light"}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let prefs = Store::new(dir).prefs();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(prefs.keep_snapshots, Keep::Forever);
+    }
+
+    #[test]
+    fn a_prefs_file_with_a_keep_choice_keeps_it() {
+        for (text, keep) in [("\"forever\"", Keep::Forever), ("\"days7\"", Keep::Days7)] {
+            let dir = scratch(&format!("keep-chosen-{keep:?}"));
+            std::fs::write(
+                dir.join(PREFS_FILE),
+                format!("{{\"keepSnapshots\":{text}}}"),
+            )
+            .unwrap();
+            assert_eq!(Store::new(dir).prefs().keep_snapshots, keep);
+        }
     }
 
     #[test]
