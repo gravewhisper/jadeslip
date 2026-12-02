@@ -6,7 +6,8 @@ usage() {
 usage: scripts/verify.sh [--base <ref>] <mode> [args...]
 
 modes:
-  quick                      fixtures, cargo test, clippy (plain and e2e builds),
+  quick                      toolchain matches CI, fixtures, cargo test, clippy
+                             (plain and e2e builds),
                              comment check, attribution check
   full                       quick, then every GUI e2e suite one by one, then leftovers
   e2e <suite...> [-- <filter...>]
@@ -164,6 +165,21 @@ check_fixtures() {
     STEP_DETAIL+="$(find "$real" -maxdepth 1 -name '*.epub' | wc -l) real books"
 }
 
+check_toolchain() {
+    local pinned local_version
+    pinned=$(sed -n 's/^ *toolchain: *"\{0,1\}\([0-9.]*\)"\{0,1\} *$/\1/p' "$ROOT/.github/workflows/ci.yml" | head -n 1)
+    if [ -z "$pinned" ]; then
+        STEP_DETAIL="no toolchain pinned in .github/workflows/ci.yml"
+        return 1
+    fi
+    local_version=$(rustc --version | awk '{print $2}')
+    STEP_DETAIL="rustc $local_version, CI pins $pinned"
+    if [ "$local_version" != "$pinned" ] && [ "${local_version#"$pinned".}" = "$local_version" ]; then
+        STEP_DETAIL+="; run: rustup toolchain install $pinned --profile minimal -c clippy -c rustfmt && rustup override set $pinned"
+        return 1
+    fi
+}
+
 check_cargo_test() {
     logged "$STEP_LOG" cargo test --workspace
     local code=$? passed failed ignored binaries
@@ -316,6 +332,7 @@ default_suites() {
 }
 
 run_quick() {
+    step toolchain check_toolchain
     step fixtures check_fixtures
     step cargo-test check_cargo_test
     step clippy check_clippy

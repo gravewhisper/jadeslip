@@ -12,6 +12,8 @@ scripts/verify.sh full     # plus every real-app suite
 scripts/screenshots.sh     # retake the README screenshots and demo GIF in the real app
 ```
 
+CI builds with the Rust version pinned in `.github/workflows/ci.yml`, and `verify.sh quick` fails when your `rustc` is a different version, because each Rust release brings new clippy lints. To move to a new Rust, change that pin and fix what the new clippy reports in the same commit.
+
 `verify.sh` also runs the tests that need real books. Those aren't in the repo, so put a few EPUBs of your own in `fixtures/real/` first (the folder is gitignored). The real-app suites in `full` drive the actual window with real clicks and key presses on a hidden Hyprland output, so they need Hyprland.
 
 ## House rules
