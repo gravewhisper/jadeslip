@@ -65,6 +65,11 @@ export const removeBook = (key, data, file) => invoke('remove_book', { key, data
 export const revealShelfBook = (key) => invoke('reveal_shelf_book', { key });
 export const exportShelfCopy = (key) => invoke('export_shelf_copy', { key });
 export const exportCopy = () => invoke('export_copy_dialog');
+export const openDetails = (key) => invoke('open_details', { key });
+export const closeDetails = (token) => invoke('close_details', { token });
+export const pickCover = (token) => invoke('pick_cover', { token });
+export const dropCover = (token) => invoke('drop_cover', { token });
+export const saveDetails = (token, details, shown) => invoke('save_details', { token, details, shown });
 export const revertPreview = (shown) => invoke('revert_preview', { shown });
 export const revertBook = (choice, shown) => invoke('revert_book', { choice, shown });
 export const historyList = () => invoke('history_list');

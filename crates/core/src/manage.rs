@@ -1,9 +1,12 @@
 mod check;
+mod details;
 mod links;
 mod plan;
 mod toc_edit;
 
 pub(crate) use check::{Problem, check_package, refusal_for};
+pub use details::{BookDetails, CoverChange, Creator, CurrentDetails};
+pub(crate) use details::{CoverFacts, cover_facts};
 pub(crate) use links::LinkWindow;
 pub(crate) use links::{sweep, unwrap_links};
 pub(crate) use plan::{
@@ -219,6 +222,24 @@ pub(crate) fn check_plan<R: ReadAt>(
     if plan.restores_prior {
         return Ok(());
     }
+    let mut names: BTreeSet<EntryName> = head.entry_names();
+    for (name, _) in &plan.added {
+        names.insert(name.clone());
+    }
+    for name in &plan.removed {
+        names.remove(name);
+    }
+    check_after(head, package, &plan.opf, &plan.docs, &names, limits)
+}
+
+pub(crate) fn check_after<R: ReadAt>(
+    head: &Reader<R>,
+    package: &Package<'_>,
+    opf: &[u8],
+    docs: &[Vec<u8>],
+    names: &BTreeSet<EntryName>,
+    limits: &Limits,
+) -> Result<(), Error> {
     let before = check_package(
         package.opf_name,
         package.opf.source.as_bytes().to_vec(),
@@ -229,22 +250,15 @@ pub(crate) fn check_plan<R: ReadAt>(
         &head.entry_names(),
         limits,
     );
-    let mut names: BTreeSet<EntryName> = head.entry_names();
-    for (name, _) in &plan.added {
-        names.insert(name.clone());
-    }
-    for name in &plan.removed {
-        names.remove(name);
-    }
     let after = check_package(
         package.opf_name,
-        plan.opf.clone(),
+        opf.to_vec(),
         package
             .docs
             .iter()
-            .zip(&plan.docs)
+            .zip(docs)
             .map(|(doc, bytes)| (doc.name, doc.toc.kind, bytes.clone())),
-        &names,
+        names,
         limits,
     );
     let fresh: Vec<&Problem> = after.difference(&before).collect();

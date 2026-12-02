@@ -124,6 +124,16 @@ pub fn window_monitor_of(pid: u32) -> Option<String> {
         .and_then(|entry| entry["name"].as_str().map(str::to_owned))
 }
 
+pub fn window_title_of(pid: u32) -> Option<String> {
+    let clients = hyprctl_json(&["clients"]);
+    clients
+        .as_array()?
+        .iter()
+        .find(|client| client["pid"].as_u64() == Some(u64::from(pid)))?["title"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 pub fn window_fullscreen_of(pid: u32) -> Option<u64> {
     let clients = hyprctl_json(&["clients"]);
     let client = clients

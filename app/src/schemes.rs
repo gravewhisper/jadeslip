@@ -71,6 +71,16 @@ const UI_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../ui/shelf-model.js"),
     ),
     (
+        "details.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../ui/details.js"),
+    ),
+    (
+        "details-model.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../ui/details-model.js"),
+    ),
+    (
         "marks.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../ui/marks.js"),
@@ -359,9 +369,11 @@ const COVER_HOST: &str = "cover";
 
 pub fn cover_response(library: &Library, uri: &Uri) -> Response<Cow<'static, [u8]>> {
     let key = uri.path().strip_prefix('/').and_then(parse_key);
-    let Some(bytes) = key.and_then(|key| library.cover_bytes(key)) else {
-        return not_found();
-    };
+    key.and_then(|key| library.cover_bytes(key))
+        .map_or_else(not_found, jpeg_response)
+}
+
+fn jpeg_response(bytes: Vec<u8>) -> Response<Cow<'static, [u8]>> {
     Response::builder()
         .header(header::CONTENT_TYPE, "image/jpeg")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
@@ -397,6 +409,14 @@ pub fn book_response(
             Ok(library) => cover_response(library, &uri),
             Err(_) => not_found(),
         };
+    }
+    if uri.host() == Some(crate::details::DETAILS_HOST) {
+        let picture = session
+            .details
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .picture(uri.path());
+        return picture.map_or_else(not_found, jpeg_response);
     }
     let Ok(reader) = session.reader() else {
         return not_found();

@@ -1375,7 +1375,7 @@ impl<'a> Package<'a> {
             .unwrap_or_else(|| format!("Chapter {}", row + 1))
     }
 
-    fn plan_delete(&self, chapters: &[ChapterIx]) -> Result<PackagePlan, Error> {
+    pub(super) fn plan_delete(&self, chapters: &[ChapterIx]) -> Result<PackagePlan, Error> {
         let mut cut = chapters
             .iter()
             .map(|&ix| self.row(ix))

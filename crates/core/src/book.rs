@@ -301,6 +301,10 @@ impl<R: ReadAt> Reader<R> {
         }
     }
 
+    pub(crate) fn opf(&self) -> &OpfDoc {
+        &self.opf
+    }
+
     pub(crate) fn opf_entry(&self) -> &EntryName {
         &self.opf_name
     }

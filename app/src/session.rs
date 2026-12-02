@@ -105,6 +105,7 @@ pub struct Session {
     library: Option<Arc<Library>>,
     pub mover: Arc<Mover>,
     pub dropped: Arc<Mutex<Vec<PathBuf>>>,
+    pub details: Arc<Mutex<crate::details::Desk>>,
     pub close: Arc<Mutex<CloseGuard>>,
     pub searches: Arc<Searches>,
     pub offers: Arc<Searches>,
@@ -275,6 +276,7 @@ impl Session {
             library,
             mover: Arc::new(Mover::default()),
             dropped: Arc::new(Mutex::new(Vec::new())),
+            details: Arc::default(),
             close: Arc::new(Mutex::new(CloseGuard {
                 editing: false,
                 asked_at: None,

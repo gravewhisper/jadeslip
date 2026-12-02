@@ -30,7 +30,7 @@ const buttonOf = (item) => (item.matches('button') ? item : item.querySelector('
 const ICON_OF_STATE = { mine: 'pen-line', finished: 'check' };
 const GO_ICON = { mine: 'pencil', reading: 'book-open', new: 'book-open', finished: 'book-open' };
 
-export function createShelf({ openBook, openPicker, addPicker, newBook, switchTheme, themeLabel, themeIcon, reload, showToast, shelfPrefs, setShelfPrefs, onExport, cleanBook }) {
+export function createShelf({ openBook, openPicker, addPicker, newBook, switchTheme, themeLabel, themeIcon, reload, showToast, shelfPrefs, setShelfPrefs, onExport, cleanBook, editDetails }) {
   const lib = element('lib');
   const grid = element('shelf-grid');
   const rows = element('shelf-rows');
@@ -450,6 +450,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
       if (action === 'go') openBook(book.key, card.go);
       else if (action === 'alt') openBook(book.key, card.alt);
       else if (action === 'clean') cleanBook(book.key, card.go);
+      else if (action === 'details') await editDetails(book.key);
       else if (action === 'own') {
         await setOwn(book.key, !book.own);
         await refresh();
@@ -486,11 +487,15 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
     element('remove-cancel').focus();
   }
 
+  function focusChosen() {
+    const item = chosen && itemOf(chosen);
+    if (item) buttonOf(item).focus();
+  }
+
   function cancelRemove() {
     removing = null;
     removeDialog.hidden = true;
-    const item = chosen && itemOf(chosen);
-    if (item) buttonOf(item).focus();
+    focusChosen();
   }
 
   async function confirmRemove() {
@@ -604,6 +609,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
   lib.addEventListener('scroll', () => closeMenus(), { passive: true });
   element('detail-go').addEventListener('click', () => openSelected());
   element('detail-more').addEventListener('click', () => chosen && openMenu(chosen, element('detail-more')));
+  element('detail-edit').addEventListener('click', () => chosen && void editDetails(chosen));
   element('shelf-sort').addEventListener('click', () => (sortMenu.hidden ? openSortMenu() : closeMenus(true)));
   element('shelf-head').addEventListener('click', (event) => {
     const head = event.target.closest('[data-sort]');
@@ -653,6 +659,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
     menuStep,
     isAsking: () => removing !== null,
     cancelAsking: cancelRemove,
+    focusChosen,
     paintTheme,
   };
 }

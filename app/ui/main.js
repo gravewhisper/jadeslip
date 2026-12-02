@@ -36,6 +36,8 @@ import { createTimeLeft } from './time-left.js';
 import { createFailureCard } from './failure-card.js';
 import { createUndoBar } from './undo-bar.js';
 import { createCleanup } from './cleanup.js';
+import { createDetails } from './details.js';
+import { savedText } from './details-model.js';
 import { createFormatPill } from './format-pill.js';
 
 const XLINK = 'http://www.w3.org/1999/xlink';
@@ -792,6 +794,7 @@ function overlayEsc() {
   else if (chapters.isAsking()) chapters.cancelAsking();
   else if (revert.isAsking()) revert.cancel();
   else if (historyPanel.isAsking()) historyPanel.cancel();
+  else if (details.isAsking()) details.cancel();
   else if (shelf.isAsking()) shelf.cancelAsking();
   else if (duplicate) closeDuplicate();
   else shortcuts.close();
@@ -895,6 +898,7 @@ const palette = createPalette({
     { label: 'Add this book to the shelf', run: () => (shelved ? showToast('This book is on your shelf.') : addThisBook()) },
     { label: 'Add an EPUB to the shelf', run: () => addPicked() },
     { label: 'Export a copy', run: () => runExport() },
+    { label: 'Edit book details', run: () => askDetails() },
     { label: 'Revert to backup', run: () => askRevert() },
     { label: 'History and snapshots', run: () => askHistory() },
     { label: 'Clean up book…', run: () => askCleanup() },
@@ -1055,6 +1059,7 @@ function resetBookState() {
   if (chapters.isAsking()) chapters.cancelAsking();
   if (revert.isAsking()) revert.cancel();
   if (historyPanel.isAsking()) historyPanel.cancel();
+  if (details.isAsking()) details.cancel();
   cleanup.reset();
   shelf.closeMenus();
   palette.close(false);
@@ -1282,6 +1287,28 @@ function askHistory() {
   return requestWholeBook(async () => ({ kind: 'asked', resume: () => historyPanel.open() }));
 }
 
+function askDetails() {
+  if (!book) return showToast('Open a book first.');
+  flushDirty();
+  return requestWholeBook(async () => ({
+    kind: 'asked',
+    resume: () => details.open(null, readerDetailsSaved, refocusEditor, () => chapter?.ix ?? null),
+  }));
+}
+
+async function readerDetailsSaved(result) {
+  await bookReshaped(result);
+  showToast(savedText(result));
+  if (result.shown === null && result.landing !== null) await landOn(result.landing, false);
+  else await refreshPosition();
+  if (result.warnings.length > 0) showToast(result.warnings.join(' '));
+}
+
+async function shelfDetailsSaved(result) {
+  await shelf.refresh();
+  showToast(result.warnings.length > 0 ? `${savedText(result)} ${result.warnings.join(' ')}` : savedText(result));
+}
+
 function askCleanup() {
   flushDirty();
   return requestWholeBook(async () => ({ kind: 'asked', resume: () => cleanup.open() }));
@@ -1293,6 +1320,7 @@ async function cleanShelfBook(key, go) {
 }
 
 const READER_MENU = {
+  'reader-details': askDetails,
   'reader-clean': askCleanup,
   'reader-history': askHistory,
   'reader-export': runExport,
@@ -1351,7 +1379,10 @@ const shelf = createShelf({
   setShelfPrefs: prefs.setShelfPrefs,
   onExport: whilePicking,
   cleanBook: (key, go) => void cleanShelfBook(key, go),
+  editDetails: (key) => details.open(key, shelfDetailsSaved, () => shelf.focusChosen()),
 });
+
+const details = createDetails({ whilePicking, showToast });
 
 const marks = createMarks({
   host,
@@ -1440,7 +1471,7 @@ function showOpenFailure(failure) {
 }
 
 function currentLook() {
-  if (picking || duplicate || shortcuts.isOpen() || applier.isBusy() || fixOffer.isAsking() || cleanup.isAsking() || chapters.isAsking() || revert.isAsking() || historyPanel.isAsking() || shelf.isAsking()) return 'overlay';
+  if (picking || duplicate || shortcuts.isOpen() || applier.isBusy() || fixOffer.isAsking() || cleanup.isAsking() || chapters.isAsking() || revert.isAsking() || historyPanel.isAsking() || details.isAsking() || shelf.isAsking()) return 'overlay';
   if (machine.mode === 'asking' || preferences.isOpen()) return 'dialog';
   if (shelf.menuOpen()) return 'menu';
   if (onShelf) return 'shelf';
@@ -1574,7 +1605,10 @@ function wireEditControls() {
   window.addEventListener('ss-close-flush', () => {
     places.flushWhenStill().finally(() => closeWindow());
   });
-  window.addEventListener('ss-book-dropped', () => void (onShelf ? addDrop() : openDrop()));
+  window.addEventListener('ss-book-dropped', () => {
+    if (details.isAsking()) void details.takeDrop();
+    else void (onShelf ? addDrop() : openDrop());
+  });
   element('add-to-shelf').addEventListener('click', () => void addThisBook());
   element('dup-cancel').addEventListener('click', closeDuplicate);
   element('dup-open').addEventListener('click', () => void openDuplicate());

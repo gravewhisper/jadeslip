@@ -2,7 +2,8 @@
 
 use serde_json::{Value, json};
 use jadeslip_e2e::{
-    App, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP, MASK_SHIFT, generated_book, largest_real_book, repo_root, scratch_dir,
+    App, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP, MASK_CTRL, MASK_SHIFT, generated_book, largest_real_book, repo_root, scratch_dir,
+    window_title_of,
 };
 use std::ffi::CString;
 use std::fs;
@@ -571,7 +572,7 @@ fn the_shelf_leads_with_the_last_book_and_names_the_place_by_its_title() {
     let shown = view(&mut app);
     assert_eq!(
         shown["menu"],
-        json!(["Start readingEnter", "Open in EditE", "This is my own book", "Show file in folder", "Export a copy", "Clean up book…", "Remove from shelf"])
+        json!(["Start readingEnter", "Open in EditE", "This is my own book", "Edit book details…", "Show file in folder", "Export a copy", "Clean up book…", "Remove from shelf"])
     );
     assert_eq!(shown["menuFocus"], json!("menu-go"));
     app.key(KEY_DOWN);
@@ -2571,5 +2572,393 @@ fn managed_library_screenshots() {
         add.close();
     }
     println!("{prefix} shots in {}", shots.display());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+const DETAILS_VIEW: &str = r"(()=>{
+  const element = (id) => document.getElementById(id);
+  const lookOf = (cover) => [...(cover?.classList ?? [])].filter((name) => /^[ab]\d+$/.test(name)).join(' ');
+  const img = element('details-cover').querySelector('img');
+  const shelfImg = element('detail-cover')?.querySelector('img');
+  return {
+    open: !element('details-dialog').hidden,
+    name: element('details-name').value,
+    authors: [...element('details-authors').querySelectorAll('input')].map((input) => input.value),
+    note: element('details-note').textContent,
+    look: lookOf(element('details-cover')),
+    uncover: element('details-uncover').hidden ? '' : element('details-uncover').textContent,
+    error: element('details-error').hidden ? '' : element('details-error').textContent,
+    src: img?.getAttribute('src') ?? '',
+    loaded: Boolean(img && img.complete && img.naturalWidth > 0),
+    focus: document.activeElement?.id ?? '',
+    docTitle: document.title,
+    shelfTitle: element('detail-title').textContent,
+    shelfAuthor: element('detail-author').textContent,
+    shelfSrc: shelfImg?.getAttribute('src') ?? '',
+    shelfWidth: shelfImg && shelfImg.complete ? shelfImg.naturalWidth : 0,
+  };
+})()";
+
+fn details_view(app: &mut App) -> Value {
+    app.js(DETAILS_VIEW)
+}
+
+fn shelf_look(app: &mut App, key: &str) -> Value {
+    app.js(&format!(
+        r#"[...(document.querySelector('[data-key="{key}"] .cover')?.classList ?? [])].filter((name) => /^[ab]\d+$/.test(name)).join(' ')"#
+    ))
+}
+
+fn picture(path: &Path, width: u32, height: u32) {
+    let file = fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    let pixels: Vec<u8> = (0..width * height)
+        .flat_map(|at| [(at % 251) as u8, 90, 160])
+        .collect();
+    writer.write_image_data(&pixels).unwrap();
+}
+
+fn retype(app: &mut App, selector: &str, text: &str) {
+    app.js(&format!(
+        "(()=>{{const input=document.querySelector({});input.focus();input.select()}})()",
+        json!(selector)
+    ));
+    app.type_text(text);
+    let value = format!("document.querySelector({}).value", json!(selector));
+    wait_until(app, "the typed text", |app| app.js(&value) == json!(text));
+}
+
+fn calibre_reads(path: &Path, scratch: &Path) -> (String, String, Option<(u32, u32)>) {
+    let cover = scratch.join("calibre-cover.out");
+    let _ = fs::remove_file(&cover);
+    let output = Command::new("ebook-meta")
+        .arg(path)
+        .arg("--get-cover")
+        .arg(&cover)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let field = |name: &str| {
+        text.lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                (key.trim() == name).then(|| value.trim().to_owned())
+            })
+            .unwrap_or_default()
+    };
+    let size = fs::File::open(&cover)
+        .ok()
+        .and_then(|file| {
+            png::Decoder::new(std::io::BufReader::new(file))
+                .read_info()
+                .ok()
+        })
+        .map(|reader| (reader.info().width, reader.info().height));
+    (field("Title"), field("Author(s)"), size)
+}
+
+fn record_titled(data: &Path, title: &str) -> Option<Value> {
+    shelf_records(data)
+        .into_iter()
+        .find(|record| record["title"] == json!(title))
+}
+
+fn shelf_key(data: &Path) -> String {
+    let bytes = fs::read(data.join("library.json")).unwrap();
+    let root: Value = serde_json::from_slice(&bytes).unwrap();
+    root["books"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone()
+}
+
+fn open_details_from_palette(app: &mut App) {
+    app.key_with(0x6b, MASK_CTRL);
+    wait_until(app, "the palette", |app| {
+        app.js("!document.getElementById('palette').hidden") == json!(true)
+    });
+    app.type_text("Edit book details");
+    app.key(KEY_ENTER);
+    wait_until(app, "the details dialog", |app| {
+        details_view(app)["open"] == json!(true)
+    });
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
+fn editing_details_from_the_shelf_writes_the_book_and_the_shelf_follows_at_once() {
+    let dir = dir_for("details-shelf");
+    let data = dir.join("data");
+    let covered = copy_of("cover-epub3", &dir, "covered.epub");
+    let plain = copy_of("toc-nav-only", &dir, "plain.epub");
+    shelve(&data, &[&covered, &plain]);
+    let shelved = copy_titled(&data, "Cover Epub3");
+    let original = fs::read(&shelved).unwrap();
+    let new_cover = dir.join("new-cover.png");
+    picture(&new_cover, 300, 450);
+    let junk = dir.join("not-a-picture.png");
+    fs::write(&junk, b"plain words, not a picture").unwrap();
+
+    let mut app = App::launch_with_data_opt(None, &data);
+    app.wait_first_text();
+    install(&mut app);
+    click_id(&mut app, "view-list");
+    wait_until(&mut app, "the list", |app| view(app)["list"] == json!(true));
+    let row = book_titled(&mut app, "Cover Epub3");
+    app.click(row["x"].as_f64().unwrap(), row["y"].as_f64().unwrap());
+    wait_until(&mut app, "the panel cover", |app| {
+        let shown = details_view(app);
+        shown["shelfTitle"] == json!("Cover Epub3") && shown["shelfWidth"].as_u64().unwrap_or(0) > 0
+    });
+    let before = details_view(&mut app);
+    assert_eq!(
+        before["shelfWidth"],
+        json!(400),
+        "the shelf shows the old cover's thumbnail"
+    );
+
+    click_id(&mut app, "detail-edit");
+    wait_until(&mut app, "the shown cover", |app| {
+        details_view(app)["loaded"] == json!(true)
+    });
+    let shown = details_view(&mut app);
+    assert_eq!(shown["name"], json!("Cover Epub3"));
+    assert_eq!(shown["authors"], json!(["Jadeslip Fixtures"]));
+    assert_eq!(shown["uncover"], json!("Remove cover"));
+    assert_eq!(shown["focus"], json!("details-name"));
+    assert!(
+        shown["src"]
+            .as_str()
+            .unwrap()
+            .starts_with("jadeslip-book://details/current?v="),
+        "{shown}"
+    );
+
+    app.op(&json!({"op": "arm_save_answer", "path": junk}));
+    click_id(&mut app, "details-pick");
+    wait_until(&mut app, "the refusal", |app| {
+        !details_view(app)["error"].as_str().unwrap_or("").is_empty()
+    });
+    let refused = details_view(&mut app);
+    assert_eq!(
+        refused["open"],
+        json!(true),
+        "a refused file keeps the dialog"
+    );
+    assert!(
+        !refused["note"].as_str().unwrap().contains("New cover"),
+        "{refused}"
+    );
+
+    retype(&mut app, "#details-name", "Edited Title");
+    retype(&mut app, "#details-authors input", "Edited Author");
+    click_id(&mut app, "details-add-author");
+    wait_until(&mut app, "the new author row", |app| {
+        details_view(app)["authors"] == json!(["Edited Author", ""])
+    });
+    retype(
+        &mut app,
+        "#details-authors .authorrow:last-child input",
+        "Second Author",
+    );
+    app.op(&json!({"op": "arm_save_answer", "path": new_cover}));
+    click_id(&mut app, "details-pick");
+    wait_until(&mut app, "the picked preview", |app| {
+        let shown = details_view(app);
+        shown["loaded"] == json!(true)
+            && shown["src"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("jadeslip-book://details/picked?v=")
+    });
+    let picked = details_view(&mut app);
+    assert!(
+        picked["note"]
+            .as_str()
+            .unwrap()
+            .contains("300 × 450 pixels"),
+        "{picked}"
+    );
+    assert_eq!(picked["error"], json!(""), "a good pick clears the refusal");
+    assert_eq!(picked["authors"], json!(["Edited Author", "Second Author"]));
+    assert_eq!(
+        fs::read(&shelved).unwrap(),
+        original,
+        "nothing is written before Save"
+    );
+
+    click_id(&mut app, "details-save");
+    wait_toast(&mut app, "Book details saved.");
+    wait_until(&mut app, "the new thumbnail on the panel", |app| {
+        let shown = details_view(app);
+        shown["shelfWidth"] == json!(300) && shown["shelfSrc"] != before["shelfSrc"]
+    });
+    let after = details_view(&mut app);
+    assert_eq!(after["open"], json!(false));
+    assert_eq!(after["shelfTitle"], json!("Edited Title"));
+    assert_eq!(after["shelfAuthor"], json!("Edited Author"));
+    assert_eq!(
+        book_titled(&mut app, "Edited Title")["focused"],
+        json!(true),
+        "focus goes back to the book's row"
+    );
+    let record = record_titled(&data, "Edited Title").expect("the shelf record took the new title");
+    assert_eq!(record["author"], json!("Edited Author"));
+    assert_eq!(record["cover"]["found"], json!("thumbnail"));
+    assert_eq!(
+        PathBuf::from(record["path"].as_str().unwrap()),
+        shelved,
+        "the file keeps its name"
+    );
+    assert_valid(&shelved);
+    let (title, authors, cover) = calibre_reads(&shelved, &dir);
+    assert_eq!(title, "Edited Title");
+    assert_eq!(authors, "Edited Author & Second Author");
+    assert_eq!(cover, Some((300, 450)), "Calibre finds the new cover");
+
+    menu_for(&mut app, "Edited Title");
+    click_id(&mut app, "menu-details");
+    wait_until(&mut app, "the dialog from the menu", |app| {
+        let shown = details_view(app);
+        shown["open"] == json!(true) && shown["loaded"] == json!(true)
+    });
+    click_id(&mut app, "details-uncover");
+    wait_until(&mut app, "the cover taken off the preview", |app| {
+        details_view(app)["uncover"] == json!("Keep the cover")
+    });
+    let removing = details_view(&mut app);
+    assert_eq!(removing["src"], json!(""));
+    assert_eq!(
+        removing["note"],
+        json!("The cover comes out of the book when you save.")
+    );
+    click_id(&mut app, "details-save");
+    wait_toast(&mut app, "Book details saved.");
+    wait_until(&mut app, "the generated look on the panel", |app| {
+        details_view(app)["shelfSrc"] == json!("")
+    });
+    let record = record_titled(&data, "Edited Title").unwrap();
+    assert_eq!(record["cover"]["found"], json!("absent"));
+    assert_valid(&shelved);
+    let reader = jadeslip_core::Reader::open(
+        fs::File::open(&shelved).unwrap(),
+        jadeslip_core::DEFAULT_LIMITS,
+    )
+    .unwrap();
+    assert!(reader.summary().cover.is_none(), "the book has no cover");
+    let (title, authors, _) = calibre_reads(&shelved, &dir);
+    assert_eq!(
+        (title.as_str(), authors.as_str()),
+        ("Edited Title", "Edited Author & Second Author")
+    );
+    app.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
+fn editing_details_in_the_reader_retitles_the_window_and_a_revert_brings_everything_back() {
+    let dir = dir_for("details-reader");
+    let data = dir.join("data");
+    let covered = copy_of("cover-epub3", &dir, "covered.epub");
+    shelve(&data, &[&covered]);
+    let shelved = copy_titled(&data, "Cover Epub3");
+    let original = fs::read(&shelved).unwrap();
+    let thumb = data.join("books").join(shelf_key(&data)).join("cover.jpg");
+    let original_thumb = fs::read(&thumb).unwrap();
+    let new_cover = dir.join("new-cover.png");
+    picture(&new_cover, 330, 480);
+
+    let mut app = App::launch_with_data_opt(None, &data);
+    app.wait_first_text();
+    install(&mut app);
+    let look = shelf_look(&mut app, &shelf_key(&data));
+    assert_ne!(look, json!(""), "the shelf shows the book's look");
+    click_id(&mut app, "hero-go");
+    wait_reader(&mut app);
+    wait_until(&mut app, "the book in the window title", |app| {
+        window_title_of(app.pid).as_deref() == Some("Cover Epub3 - Jadeslip")
+    });
+
+    open_details_from_palette(&mut app);
+    assert_eq!(
+        details_view(&mut app)["look"],
+        look,
+        "the reader's dialog wears the shelf's look"
+    );
+    app.key(KEY_ESCAPE);
+    wait_until(&mut app, "Escape to close the dialog", |app| {
+        details_view(app)["open"] == json!(false)
+    });
+    assert_eq!(
+        fs::read(&shelved).unwrap(),
+        original,
+        "a closed dialog writes nothing"
+    );
+
+    open_details_from_palette(&mut app);
+    retype(&mut app, "#details-name", "Reader Title");
+    app.op(&json!({"op": "arm_save_answer", "path": new_cover}));
+    click_id(&mut app, "details-pick");
+    wait_until(&mut app, "the picked preview", |app| {
+        details_view(app)["note"]
+            .as_str()
+            .unwrap_or("")
+            .contains("330 × 480")
+    });
+    click_id(&mut app, "details-save");
+    wait_toast(&mut app, "Book details saved.");
+    let shown = view(&mut app);
+    assert_eq!(shown["inReader"], json!(true), "the reader stays open");
+    assert_eq!(shown["crumb"], json!("Reader Title"));
+    assert_eq!(
+        details_view(&mut app)["docTitle"],
+        json!("Reader Title - Jadeslip")
+    );
+    wait_until(&mut app, "the new window title", |app| {
+        window_title_of(app.pid).as_deref() == Some("Reader Title - Jadeslip")
+    });
+    assert_eq!(
+        record_titled(&data, "Reader Title").unwrap()["author"],
+        json!("Jadeslip Fixtures")
+    );
+    assert_ne!(
+        fs::read(&thumb).unwrap(),
+        original_thumb,
+        "the thumbnail follows the new cover"
+    );
+    assert_valid(&shelved);
+
+    palette_run(&mut app, "Revert to backup");
+    wait_until(&mut app, "the revert dialog", |app| {
+        view(app)["revertOpen"] == json!(true)
+    });
+    click_id(&mut app, "revert-whole");
+    wait_toast(&mut app, "The whole book is back to your original.");
+    assert_eq!(
+        fs::read(&shelved).unwrap(),
+        original,
+        "the revert is byte-equal"
+    );
+    assert_eq!(view(&mut app)["crumb"], json!("Cover Epub3"));
+    wait_until(&mut app, "the old window title", |app| {
+        window_title_of(app.pid).as_deref() == Some("Cover Epub3 - Jadeslip")
+    });
+    assert!(
+        record_titled(&data, "Cover Epub3").is_some(),
+        "the shelf record follows the revert"
+    );
+    assert_eq!(
+        fs::read(&thumb).unwrap(),
+        original_thumb,
+        "the thumbnail follows the revert"
+    );
+    app.close();
     let _ = fs::remove_dir_all(&dir);
 }

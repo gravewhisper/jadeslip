@@ -23,6 +23,7 @@ fn the_edit_machine_and_key_map_pass_in_node() {
             "tests/ui/search-memory-model.test.mjs",
             "tests/ui/cleanup-model.test.mjs",
             "tests/ui/theme-model.test.mjs",
+            "tests/ui/details-model.test.mjs",
         ])
         .output()
         .expect("node runs");

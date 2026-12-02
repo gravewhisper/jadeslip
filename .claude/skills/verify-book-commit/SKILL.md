@@ -5,7 +5,7 @@ description: Model-check Jadeslip's book save and backup protocol (Book::commit,
 
 # Verify the book save and backup protocol
 
-Saving an edit rewrites the user's EPUB in place. Every save path, including the edit save, replace across book, chapter manage, snapshot restore and Revert, ends in `Book::commit` (`crates/core/src/commit.rs`). The first save also makes a backup of the book as it was (`crates/core/src/backup.rs`), and "Revert to backup" relies on finding that backup again. Ordinary tests check particular crash points. This check runs every order of steps that two Jadeslip windows, a process crash, a power cut and an outside program can produce, within the bounds below.
+Saving an edit rewrites the user's EPUB in place. Every save path, including the edit save, replace across book, chapter manage, book details, snapshot restore and Revert, ends in `Book::commit` (`crates/core/src/commit.rs`). The first save also makes a backup of the book as it was (`crates/core/src/backup.rs`), and "Revert to backup" relies on finding that backup again. Ordinary tests check particular crash points. This check runs every order of steps that two Jadeslip windows, a process crash, a power cut and an outside program can produce, within the bounds below.
 
 ## The rules it checks
 
@@ -83,7 +83,7 @@ The model was last confirmed against the code at **commit `a199669`** (2026-12-0
 | Model action | Code |
 |---|---|
 | `OpenBook`, `OpenRecover` | `Book::open_with`, which reads the `FileStamp` and the content hash (`WriterState::hash`), then calls `recover` when `BookData::has_any_slot` (lock tried, error ignored); `recover_locked` fsyncs the book's folder, then `BookData::recover` |
-| `StartSave`, `StartRevert`, `TakeLock` | `Book::save_changes`, `save_chapter`, `manage` and `revert` taking `lock_state` and `BookData::lock` |
+| `StartSave`, `StartRevert`, `TakeLock` | `Book::save_changes`, `save_chapter`, `manage`, `edit_details` and `revert` taking `lock_state` and `BookData::lock` |
 | `CheckUnchanged` | `Book::check_unchanged`: the same stamp (no hash), or a different stamp but the on-disk hash equals the cached `slot.ledger.head`, in which case the cached slot is dropped and `state.hash` takes the on-disk hash |
 | `ShowBackupStatus` | `Book::backup_status` → `valid_slot` → `BookData::find_valid`, which caches a slot whose in-memory ledger keeps the disk's `pending_head` |
 | `RevertSlot` | `Book::revert(WholeBook)` → `valid_slot` → `find_valid` (no recover), plus the `at_base` early return, then into `commit` |

@@ -53,14 +53,17 @@ pub use clean::{CleanRule, RULES, RuleSpec};
 pub use commit::{
     Book, CommitPhases, CommitReport, DraftFit, DraftOffer, HistoryPoint, PointChanges,
 };
-pub use cover::{CoverFormat, CoverRef};
+pub use cover::{CoverFormat, CoverRef, ValidatedImage};
 pub use edit::{AfterBlock, BlockChange, BlockEdits, BlockOrigin, SaveOutcome, SavedChapter};
 pub use history::{DiffKind, DiffPart, PointId, PointKind, Pruned};
 pub use library::{
     AddOutcome, CoverFound, CoverStamp, Library, LibraryConfig, Mark, Migration, Removal,
     ResumePoint, ShelfAdd, ShelfEntry, WordStamp, key_hex, parse_key,
 };
-pub use manage::{ChapterOp, DeletedChapter, Managed, NewBookMeta, check_new_book};
+pub use manage::{
+    BookDetails, ChapterOp, CoverChange, Creator, CurrentDetails, DeletedChapter, Managed,
+    NewBookMeta, check_new_book,
+};
 pub use package::{Toc, TocEntry, TocSource};
 pub use prefs::{Keep, Prefs, ReadingPace, Store, Theme};
 pub use replace::{

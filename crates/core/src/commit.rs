@@ -1,3 +1,4 @@
+mod details;
 mod draft;
 mod history;
 pub(crate) mod seam;

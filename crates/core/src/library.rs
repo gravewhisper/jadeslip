@@ -711,18 +711,23 @@ impl Library {
         Ok(true)
     }
 
-    pub fn export_copy_of(&self, key: BookKey, dest: &Path) -> Result<(), Error> {
+    pub fn shelved_book(&self, key: BookKey, refused: &str) -> Result<Book, Error> {
         let entry = self
             .entry(key)
             .ok_or_else(|| Error::Book("That book is not on the shelf.".to_owned()))?;
         let book = Book::open_by_fingerprint(&entry.path, &self.data_dir, DEFAULT_LIMITS)?;
         if BookKey::of(&book.identity()) != key {
             return Err(Error::Book(format!(
-                "{} now holds a different book, so no copy was made.",
+                "{} now holds a different book, so {refused}.",
                 entry.path.display()
             )));
         }
-        book.export_copy(dest)
+        Ok(book)
+    }
+
+    pub fn export_copy_of(&self, key: BookKey, dest: &Path) -> Result<(), Error> {
+        self.shelved_book(key, "no copy was made")?
+            .export_copy(dest)
     }
 
     pub fn update_words(&self, key: BookKey, reader: &Reader<File>) -> Result<bool, Error> {

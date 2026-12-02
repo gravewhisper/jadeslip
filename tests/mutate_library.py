@@ -17,6 +17,12 @@ SHELF_MODEL = "app/ui/shelf-model.js"
 REVERT = "app/ui/revert.js"
 SCHEMES = "app/src/schemes.rs"
 PLACE = "app/ui/place.js"
+DETAILS = "crates/core/src/manage/details.rs"
+PLAN = "crates/core/src/manage/plan.rs"
+COVER = "crates/core/src/cover.rs"
+DETAILS_MODEL = "app/ui/details-model.js"
+DETAILS_UI = "app/ui/details.js"
+APP_MAIN = "app/src/main.rs"
 CORE = "core"
 APP = "library"
 NODE = "ui_node"
@@ -37,7 +43,7 @@ MUTATIONS = [
     ("a book switch keeps old questions", MAIN, "  if (chapters.isAsking()) chapters.cancelAsking();\n  if (revert.isAsking()) revert.cancel();\n", "", APP, "a_book_switch"),
     ("the picker lets keys through", MAIN, "if (picking || applier.isBusy()", "if (applier.isBusy()", APP, "a_book_switch"),
     ("a selection follows to another chapter", MAIN, "  marks.forgetSelection();\n", "", APP, "marks_survive"),
-    ("the last book opened does not lead", SHELF_MODEL, "opened: { label: 'Last opened', compare: (a, b) => b.touchedAt - a.touchedAt", "opened: { label: 'Last opened', compare: (a, b) => a.touchedAt - b.touchedAt", APP, "a_book_opens"),
+    ("the last book opened does not lead", SHELF_MODEL, "opened: { label: 'Last opened', compare: (a, b) => b.touchedAt - a.touchedAt", "opened: { label: 'Last opened', compare: (a, b) => a.touchedAt - b.touchedAt", APP, "the_shelf_leads"),
     ("a warning is hidden behind the done toast", "app/ui/chapters.js", "            await finish(result);\n            if (result.warnings.length > 0) showToast(result.warnings.join(' '));", "            if (result.warnings.length > 0) showToast(result.warnings.join(' '));\n            await finish(result);", APP, "a_mounted_linking"),
     ("the writing point is ignored on open", SESSION, "entry.write_point.or(entry.read_point)", "entry.read_point", APP, "an_own_book"),
     ("a damaged library is lost, not set aside", LIBRARY, "None => {\n                    set_aside(&path);\n                    Records::new()", "None => {\n                    Records::new()", CORE, "library::tests::a_bad_record"),
@@ -73,6 +79,25 @@ MUTATIONS = [
     ("a mark jump does not highlight", MAIN, "return goTo(row.ix, null, { hit: { range: row.range }, rev: row.rev });", "return goTo(row.ix);", APP, "marks_survive"),
     ("a note goes in the page as markup", MARKS, "text.textContent = row.note ?? (row.quote || 'Bookmark');", "text.innerHTML = row.note ?? (row.quote || 'Bookmark');", APP, "hostile_note"),
     ("a shelf title goes in the page as markup", SHELF, "  if (text !== undefined) node.textContent = text;", "  if (text !== undefined) node.innerHTML = text;", APP, "hostile_note"),
+    ("a renamed title keeps its old sort key", DETAILS, 'if meta.value("name") == Some("calibre:title_sort") {', "if false {", CORE, "manage::details::tests::renaming_the_title"),
+    ("a renamed author keeps its old file-as", DETAILS, '        opf.cut_refines(source, id, &["file-as", "alternate-script"], edits);\n    }\n}', "        let _ = id;\n    }\n}", CORE, "manage::details::tests::renaming_the_title"),
+    ("the NCX title goes stale", DETAILS, "edits.swap(span, xml_escape(title));", "let _ = span;", CORE, "manage::details::tests::renaming_the_title"),
+    ("a new author drops the kept role", DETAILS, "let (extra, meta) = match role {", "let (extra, meta) = match &NewRole::Plain {", CORE, "manage::details::tests::a_new_author_carries"),
+    ("a removed author keeps its refines", DETAILS, "        } else {\n            opf.cut_refines(source, id, &[], edits);\n        }", "        } else {\n            let _ = id;\n        }", CORE, "manage::details::tests::reordering_adding"),
+    ("a removed cover leaves its file", DETAILS, "plan.drops.push(file);", "let _ = file;", CORE, "manage::details::tests::removing_a_cover_drops"),
+    ("a cover page stays after its cover goes", DETAILS, "    pictures > 0\n}", "    false\n}", CORE, "manage::details::tests::removing_a_cover_drops"),
+    ("a picture another page shows is deleted", DETAILS, "let shared = file.as_ref().is_some_and(&keep);", "let shared = false;", CORE, "manage::details::tests::removing_a_cover_keeps"),
+    ("a set cover leaves a second cover item", DETAILS, "set_properties(source, item, Some(at) == target, edits);", "let _ = (at, item);", CORE, "manage::details::tests::two_cover_items"),
+    ("a removed cover page shifts playOrder twice", PLAN, "        number += 1;\n        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {", "        number += 1;\n        let number = number - 1;\n        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {", CORE, "manage::details::tests::removing_an_epub2_cover"),
+    ("a new cover has no EPUB 2 meta", DETAILS, "point_meta(source, opf, &id, edits)", "Ok::<(), Error>(())", CORE, "manage::details::tests::a_cover_on_a_coverless"),
+    ("a picked pipe is opened", COVER, "        if !path.is_file() {", "        if false {", CORE, "cover::tests::a_picked_pipe"),
+    ("a picked cover is taken by its name", COVER, '            _ => return Err(refused("A cover must be a JPEG or PNG picture.")),', '            _ => CoverFormat::Png,', CORE, "cover::tests::a_picked_cover_must_be"),
+    ("the shelf thumbnail ignores an edit", APP_LIBRARY, "    let _ = library.update_cover(this_key(book), &book.read());\n", "", APP, "editing_details_from_the_shelf"),
+    ("the details preview is not served", SCHEMES, "if uri.host() == Some(crate::details::DETAILS_HOST) {", "if false {", APP, "editing_details_from_the_shelf"),
+    ("the reader dialog shows a plain look", DETAILS_UI, "look: lookOf(view.key),", "look: { cls: 'b1', art: 'a1' },", APP, "editing_details_in_the_reader"),
+    ("the window title stays the old one", APP_MAIN, "                .on_document_title_changed(|window, title| {\n                    let _ = window.set_title(&title);\n                })\n", "", APP, "editing_details_in_the_reader"),
+    ("a removed cover cannot be kept again", DETAILS_MODEL, "if (choice === 'remove') return 'keep';", "if (choice === 'remove') return 'remove';", NODE, "the_edit_machine"),
+    ("authors lose where they came from", DETAILS_MODEL, "creators: rows.map((row) => ({ name: row.name, from: row.from })),", "creators: rows.map((row) => ({ name: row.name, from: null })),", NODE, "the_edit_machine"),
 ]
 
 

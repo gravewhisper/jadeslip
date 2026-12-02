@@ -28,6 +28,7 @@ pub(crate) fn refusal_for(problem: &Problem) -> String {
         "toc-order" => "the table of contents would no longer follow the reading order",
         "play-order" => "the older contents file would lose its order",
         "duplicate-nav-point" => "two entries in the older contents file would share an id",
+        "cover-count" => "the book would have more than one cover",
         _ => "the package would become invalid",
     };
     format!("This change was refused, because {why}. The book was not changed.")
@@ -157,6 +158,18 @@ pub(crate) fn check_package<'n>(
     }
     if navs != 1 {
         add(&mut problems, "nav-count", navs.to_string());
+    }
+    let covers = doc
+        .manifest
+        .iter()
+        .filter(|item| {
+            item.properties
+                .split_ascii_whitespace()
+                .any(|property| property == "cover-image")
+        })
+        .count();
+    if covers > 1 {
+        add(&mut problems, "cover-count", covers.to_string());
     }
     for target in doc.refines.iter().chain(doc.cover_id.iter()) {
         if !seen_ids.contains(target.as_str()) {

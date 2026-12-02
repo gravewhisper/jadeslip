@@ -327,7 +327,7 @@ pub fn receive_drop(session: &Session, paths: Vec<PathBuf>) {
     }
 }
 
-fn take_dropped(session: &Session) -> Vec<PathBuf> {
+pub fn take_dropped(session: &Session) -> Vec<PathBuf> {
     session
         .dropped
         .lock()
@@ -660,7 +660,9 @@ pub fn reshaped(
     shown_name: Option<EntryName>,
     report: CommitReport,
 ) -> Result<RevertedView, String> {
-    session.library()?.refresh(book);
+    let library = session.library()?;
+    library.refresh(book);
+    let _ = library.update_cover(this_key(book), &book.read());
     session.count_words_later(book);
     let reader = book.read();
     let shown = shown_name

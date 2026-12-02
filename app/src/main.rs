@@ -1,5 +1,6 @@
 mod cli;
 mod commands;
+mod details;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod external;
@@ -83,6 +84,9 @@ fn main() {
                 .on_navigation(navigation_allowed)
                 .on_new_window(|_url, _features| NewWindowResponse::Deny)
                 .on_download(|_webview, _event| false)
+                .on_document_title_changed(|window, title| {
+                    let _ = window.set_title(&title);
+                })
                 .build()?;
             mark!("window_built");
             #[cfg(feature = "e2e")]
@@ -162,6 +166,11 @@ fn main() {
         library::add_mark,
         library::delete_mark,
         library::resolve_mark,
+        details::open_details,
+        details::close_details,
+        details::pick_cover,
+        details::drop_cover,
+        details::save_details,
         spell::spell_chapter,
         spell::spell_block,
         spell::spell_suggest,
@@ -247,6 +256,11 @@ fn main() {
         library::add_mark,
         library::delete_mark,
         library::resolve_mark,
+        details::open_details,
+        details::close_details,
+        details::pick_cover,
+        details::drop_cover,
+        details::save_details,
         spell::spell_chapter,
         spell::spell_block,
         spell::spell_suggest,

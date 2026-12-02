@@ -36,6 +36,15 @@ const fn marked<'a>(id: &'a str, href: &'a str, media_type: &'a str) -> Manifest
 }
 
 fn book(items: &[Manifest], meta_cover: Option<&str>, files: &[(&str, Vec<u8>)]) -> Reader {
+    book_in("3.0", items, meta_cover, files)
+}
+
+fn book_in(
+    version: &str,
+    items: &[Manifest],
+    meta_cover: Option<&str>,
+    files: &[(&str, Vec<u8>)],
+) -> Reader {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let path: PathBuf =
         jadeslip_fixtures::scratch::scratch(&format!("cover-{n}")).join("book.epub");
@@ -51,7 +60,7 @@ fn book(items: &[Manifest], meta_cover: Option<&str>, files: &[(&str, Vec<u8>)])
         format!("<meta name=\"cover\" content=\"{id}\"/>")
     });
     let opf = format!(
-        "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><metadata><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">Cover</dc:title>{meta}</metadata><manifest>{manifest}</manifest><spine><itemref idref=\"c0\"/></spine></package>"
+        "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"{version}\"><metadata><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">Cover</dc:title>{meta}</metadata><manifest>{manifest}</manifest><spine><itemref idref=\"c0\"/></spine></package>"
     );
     let container = "<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
     let mut zip = ZipWriter::new(File::create(&path).unwrap());
@@ -131,7 +140,8 @@ fn the_epub2_meta_names_the_cover() {
 
 #[test]
 fn an_image_named_cover_is_the_last_resort() {
-    let reader = book(
+    let reader = book_in(
+        "2.0",
         &[
             item("plate", "images/plate.jpg", "image/jpeg"),
             item("pic", "images/Cover-Front.JPG", "image/jpeg"),
@@ -147,6 +157,17 @@ fn an_image_named_cover_is_the_last_resort() {
         Some("images/Cover-Front.JPG")
     );
     assert_eq!(thumbnail_size(&reader), Some((300, 200)), "never enlarged");
+}
+
+#[test]
+fn an_epub3_book_names_its_cover_or_has_none() {
+    let reader = book(
+        &[item("cover-pic", "images/cover.jpg", "image/jpeg")],
+        None,
+        &[("images/cover.jpg", jpeg(300, 200))],
+    );
+    assert_eq!(cover_entry(&reader), None);
+    assert_eq!(reader.cover_thumbnail(), None);
 }
 
 #[test]
@@ -173,7 +194,8 @@ fn a_broken_reference_falls_through_to_the_next_rule() {
     assert_eq!(cover_entry(&missing_entry).as_deref(), Some("front.jpg"));
     assert_eq!(thumbnail_size(&missing_entry), Some((200, 300)));
 
-    let missing_item = book(
+    let missing_item = book_in(
+        "2.0",
         &[item("cover-pic", "pic.png", "image/png")],
         Some("nothing-here"),
         &[("pic.png", png::cover(3, 120, 180))],
@@ -315,4 +337,146 @@ fn real_book_covers_are_found_and_shrunk() {
         "real books {}, covers found {found}, thumbnails {shrunk}, slowest {slowest:.0} ms",
         paths.len()
     );
+}
+
+fn refusal(bytes: Vec<u8>) -> String {
+    match ValidatedImage::check(bytes) {
+        Ok(image) => panic!("accepted {image:?}"),
+        Err(error) => error.user_message(),
+    }
+}
+
+#[test]
+fn a_picked_cover_must_be_a_jpeg_or_png() {
+    let mut gif = b"GIF89a".to_vec();
+    gif.resize(64, 0);
+    let mut webp = b"RIFF\0\0\0\0WEBPVP8 ".to_vec();
+    webp.resize(64, 0);
+    for bytes in [
+        Vec::new(),
+        b"not a picture at all".to_vec(),
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(),
+        gif,
+        webp,
+        b"PK\x03\x04 an epub".to_vec(),
+    ] {
+        assert!(refusal(bytes).contains("JPEG or PNG"));
+    }
+}
+
+#[test]
+fn a_picked_cover_over_the_caps_is_refused() {
+    let mut padded = png::cover(4, 60, 90);
+    padded.resize(MAX_COVER_BYTES as usize + 1, 0);
+    assert!(refusal(padded).contains("16 MB"));
+    assert!(refusal(png::claiming(50_000, 50_000)).contains("6000"));
+    assert!(refusal(png::cover(6, 6001, 20)).contains("6000"));
+    assert!(
+        ValidatedImage::check(png::cover(6, 6000, 20)).is_ok(),
+        "the control passes"
+    );
+    let mut truncated = jpeg(400, 600);
+    truncated.truncate(200);
+    assert!(refusal(truncated).contains("damaged"));
+}
+
+#[test]
+fn a_picked_cover_reads_from_a_file_only_up_to_the_cap() {
+    let dir = jadeslip_fixtures::scratch::scratch("picked-cover");
+    let small = dir.join("small.png");
+    std::fs::write(&small, png::cover(7, 30, 40)).unwrap();
+    assert_eq!(ValidatedImage::read(&small).unwrap().size(), (30, 40));
+    let large = dir.join("large.png");
+    let mut padded = png::cover(7, 30, 40);
+    padded.resize(MAX_COVER_BYTES as usize + 4096, 0);
+    std::fs::write(&large, padded).unwrap();
+    assert!(
+        ValidatedImage::read(&large)
+            .unwrap_err()
+            .user_message()
+            .contains("16 MB")
+    );
+    assert!(ValidatedImage::read(&dir.join("absent.png")).is_err());
+    assert!(
+        ValidatedImage::read(&dir)
+            .unwrap_err()
+            .user_message()
+            .contains("not a picture file")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_picked_pipe_is_refused_without_waiting_for_a_writer() {
+    let dir = jadeslip_fixtures::scratch::scratch("picked-pipe");
+    let pipe = dir.join("cover.png");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(ValidatedImage::read(&pipe).map(|image| image.size()));
+    });
+    let answer = receive
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("reading a pipe must not wait for a writer");
+    assert!(
+        answer
+            .unwrap_err()
+            .user_message()
+            .contains("not a picture file")
+    );
+}
+
+#[test]
+fn a_picked_cover_converts_to_the_books_cover_format() {
+    let picked = ValidatedImage::check(png::cover(8, 120, 180)).unwrap();
+    assert_eq!(picked.format(), CoverFormat::Png);
+    assert_eq!(
+        picked.encoded_as(CoverFormat::Png).unwrap(),
+        png::cover(8, 120, 180)
+    );
+    let as_jpeg = picked.encoded_as(CoverFormat::Jpeg).unwrap();
+    assert_eq!(image::guess_format(&as_jpeg).unwrap(), ImageFormat::Jpeg);
+    assert_eq!(
+        image::load_from_memory(&as_jpeg).unwrap().dimensions(),
+        (120, 180)
+    );
+
+    let photo = ValidatedImage::check(jpeg(90, 60)).unwrap();
+    let as_png = photo.encoded_as(CoverFormat::Png).unwrap();
+    assert_eq!(image::guess_format(&as_png).unwrap(), ImageFormat::Png);
+    assert_eq!(
+        image::load_from_memory(&as_png).unwrap().dimensions(),
+        (90, 60)
+    );
+
+    let preview = image::load_from_memory(photo.preview()).unwrap();
+    assert_eq!(preview.dimensions(), (90, 60));
+    let big = ValidatedImage::check(jpeg(1200, 1800)).unwrap();
+    assert_eq!(
+        image::load_from_memory(big.preview()).unwrap().dimensions(),
+        (400, 600)
+    );
+}
+
+#[test]
+fn a_transparent_png_turns_white_not_black_as_a_jpeg() {
+    let clear = image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 0]));
+    let mut bytes = Vec::new();
+    clear
+        .write_with_encoder(PngEncoder::new(&mut bytes))
+        .unwrap();
+    let as_jpeg = ValidatedImage::check(bytes)
+        .unwrap()
+        .encoded_as(CoverFormat::Jpeg)
+        .unwrap();
+    let pixel = image::load_from_memory(&as_jpeg)
+        .unwrap()
+        .to_rgb8()
+        .get_pixel(5, 5)
+        .0;
+    assert!(pixel.iter().all(|channel| *channel > 240), "{pixel:?}");
 }

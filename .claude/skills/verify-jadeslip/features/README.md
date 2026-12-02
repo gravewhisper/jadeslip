@@ -33,5 +33,6 @@ Each feature file has an H1 title, a one-paragraph description, then four H2s in
 - [Read a book](./reader.md) covers opening a book, chapter navigation, and the reading place.
 - [Edit and save](./edit-save.md) covers entering Edit, typing, and saving into the book file.
 - [Library shelf](./library.md) covers the shelf with no book open, adding a book, and opening it from the shelf.
+- [Edit book details](./book-details.md) covers changing the title, authors and cover from the shelf panel, the shelf book menu, the reader More menu and the palette, and the shelf, thumbnail and window title following.
 - [Text size, font and spacing](./comfort.md) covers the Aa panel, theme and font size, persisted to `prefs.json`.
 - [Pick and delete chapters](./chapters.md) covers picking several contents rows by mouse and keys, deleting them in one save, the Deleted chapters list with Restore and Restore all, and undo. Proven end to end on 2026-12-02.
