@@ -34,7 +34,8 @@ USAGE = """usage: ctl.sh <command> [args]
   eval JS [ms]               run JS in the page and print its JSON value
   wait JS [seconds]          poll JS until it returns a truthy value
   find SEL                   print the box of the first visible match; SEL is CSS, text=Label, or book:<either> inside the book
-  click SEL | click-at X Y   real GDK click at the element's centre
+  click SEL [ctrl] [shift]   real GDK click at the element's centre, with keys held
+  click-at X Y               real GDK click at a point
   right-click SEL            real GDK right click
   dblclick SEL               real GDK double click
   type TEXT                  real key events, one per character, into the focused element
@@ -236,8 +237,14 @@ def main(argv):
         payload = {"op": op, "x": box["x"], "y": box["y"]}
         if op == "double_click":
             payload["gtk_sequence"] = True
+        held = args[1:]
+        if held:
+            if op != "click":
+                sys.exit(f"ctl: {command} takes no held keys")
+            payload["state"] = sum(MASKS[mod] for mod in held)
         control.op(payload)
-        journal(run, f"{command} {args[0]} at {box['x']:.0f},{box['y']:.0f} ({box['tag']}#{box['id']} {box['text'][:40]!r})")
+        holding = f" holding {'+'.join(held)}" if held else ""
+        journal(run, f"{command} {args[0]}{holding} at {box['x']:.0f},{box['y']:.0f} ({box['tag']}#{box['id']} {box['text'][:40]!r})")
         return 0
     if command == "click-at":
         control.op({"op": "click", "x": float(args[0]), "y": float(args[1])})

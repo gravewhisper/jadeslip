@@ -186,6 +186,7 @@ pub fn manage(
 #[derive(Serialize)]
 pub struct DeletedRow {
     pub id: u64,
+    batch: u64,
     title: String,
     deleted_at: u64,
 }
@@ -194,6 +195,7 @@ impl From<DeletedChapter> for DeletedRow {
     fn from(chapter: DeletedChapter) -> DeletedRow {
         DeletedRow {
             id: chapter.id.0,
+            batch: chapter.batch.0,
             title: chapter.title.chars().take(MAX_LABEL_CHARS).collect(),
             deleted_at: chapter.deleted_at,
         }

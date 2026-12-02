@@ -245,12 +245,57 @@ function pressed(label) {
 
 test('every listed shortcut does what the list says', () => {
   for (const binding of BINDINGS) {
+    const onRow = binding.group === 'Contents list';
     for (const [look, labels] of Object.entries(binding.keys)) {
       for (const label of labels) {
-        assert.equal(actionForKey(pressed(label), look), binding.action, `${label} in ${look}`);
+        const input = { ...pressed(label), onRow };
+        assert.equal(actionForKey(input, look, { selecting: onRow }), binding.action, `${label} in ${look}`);
       }
     }
   }
+});
+
+test('a focused contents row takes the arrows, Space and Delete, and other keys keep their meaning', () => {
+  const row = (name, extra = {}) => key(name, { onRow: true, onControl: true, ...extra });
+  for (const look of ['read', 'edit']) {
+    assert.equal(actionForKey(row('ArrowDown'), look), 'rowNext', look);
+    assert.equal(actionForKey(row('ArrowUp'), look), 'rowPrev', look);
+    assert.equal(actionForKey(row('ArrowDown', { shift: true }), look), 'extendNext', look);
+    assert.equal(actionForKey(row('ArrowUp', { shift: true }), look), 'extendPrev', look);
+    assert.equal(actionForKey(row(' '), look), 'toggleRow', look);
+    assert.equal(actionForKey(row(' ', { ctrl: true }), look), 'toggleRow', look);
+    assert.equal(actionForKey(row('Home'), look), 'rowFirst', look);
+    assert.equal(actionForKey(row('End'), look), 'rowLast', look);
+    assert.equal(actionForKey(row('k', { ctrl: true }), look), 'palette', look);
+    assert.equal(actionForKey(row('t', { ctrl: true }), look), 'contents', look);
+    assert.equal(actionForKey(row('ArrowDown', { ctrl: true }), look), null, look);
+    assert.equal(actionForKey(row('Enter'), look), 'openRow', look);
+    assert.equal(actionForKey(row('Enter', { shift: true }), look), null, look);
+  }
+  assert.equal(actionForKey(row('ArrowUp', { alt: true }), 'edit'), 'moveChapterUp');
+  assert.equal(actionForKey(row('Delete'), 'edit'), 'deleteSelected');
+  assert.equal(actionForKey(row('Delete'), 'read'), null);
+  assert.equal(actionForKey(row('Delete', { shift: true }), 'edit'), null);
+  assert.equal(actionForKey(row(' ', { shift: true }), 'read'), null);
+  for (const look of ['palette', 'overlay', 'dialog', 'shelf']) {
+    assert.equal(actionForKey(row('ArrowDown'), look) === 'rowNext', false, look);
+    assert.equal(actionForKey(row(' '), look) === 'toggleRow', false, look);
+  }
+  assert.equal(actionForKey(key('ArrowDown'), 'read'), 'lineDown');
+  assert.equal(actionForKey(key(' '), 'read'), 'pageDown');
+  assert.equal(actionForKey(key('Delete'), 'edit'), null);
+});
+
+test('Escape on a row clears a selection first, and leaves Edit when there is none', () => {
+  const row = key('Escape', { onRow: true });
+  assert.equal(actionForKey(row, 'read', { selecting: true }), 'clearSelection');
+  assert.equal(actionForKey(row, 'edit', { selecting: true }), 'clearSelection');
+  assert.equal(actionForKey(row, 'edit', {}), 'esc');
+  assert.equal(actionForKey(row, 'read', {}), 'paneEsc');
+  assert.equal(actionForKey(key('Escape'), 'edit', { selecting: true }), 'esc');
+  assert.equal(actionForKey(row, 'read', { selecting: true, comfort: true }), 'comfortClose');
+  assert.equal(actionForKey(row, 'palette', { selecting: true }), 'paletteClose');
+  assert.equal(actionForKey(row, 'overlay', { selecting: true }), 'overlayEsc');
 });
 
 test('Ctrl+, opens Preferences in Read, Edit, a field and the shelf', () => {

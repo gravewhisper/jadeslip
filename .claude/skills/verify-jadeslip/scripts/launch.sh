@@ -45,6 +45,7 @@ ARG=""
 if [ -n "$BOOK" ]; then
     cp "$BOOK" "$RUN/books/"
     ARG="$RUN/books/$(basename "$BOOK")"
+    chmod u+w "$ARG"
 fi
 git rev-parse HEAD > "$RUN/commit"
 git status --porcelain > "$RUN/dirty"

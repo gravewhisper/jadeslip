@@ -14,6 +14,7 @@ fn the_edit_machine_and_key_map_pass_in_node() {
             "tests/ui/replace-model.test.mjs",
             "tests/ui/toc-model.test.mjs",
             "tests/ui/chapters-model.test.mjs",
+            "tests/ui/selection-model.test.mjs",
             "tests/ui/shelf-model.test.mjs",
             "tests/ui/tokens.test.mjs",
             "tests/ui/word-count.test.mjs",

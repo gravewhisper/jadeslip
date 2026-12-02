@@ -15,8 +15,8 @@ use crate::chapter::decode_source;
 use crate::edit::{AfterBlock, BlockEdits, BlockOrigin, ChapterPlan, SaveOutcome, SavedChapter};
 use crate::history::History;
 use crate::manage::{
-    ChapterOp, DeletedId, DeletedRecord, Gathered, Managed, PackageChanges, PackagePlan,
-    check_plan, encode_text, hex_encode, stylesheets_of, sweep, unwrap_links,
+    ChapterOp, DeletedId, DeletedRecord, Gathered, LinkWindow, Managed, PackageChanges,
+    PackagePlan, check_plan, encode_text, hex_encode, stylesheets_of, sweep, unwrap_links,
 };
 use crate::replace::offers_between;
 use crate::search::{
@@ -574,8 +574,9 @@ impl Book {
             let deleted = slot
                 .deleted_records()
                 .into_iter()
-                .filter(|record| !entry_in(&names, &record.entry))
-                .map(|record| record.chapter)
+                .flat_map(|record| record.chapters)
+                .filter(|member| !entry_in(&names, &member.entry))
+                .map(|member| member.chapter)
                 .collect();
             return Ok(BackupStatus::Valid {
                 created_at: slot.ledger.created_at,
@@ -802,19 +803,11 @@ impl Book {
         let names = head.entry_names();
         let records = self
             .valid_slot(&mut state.slot, &head)?
-            .map_or_else(Vec::new, |slot| {
-                let (stale, live): (Vec<_>, Vec<_>) = slot
-                    .deleted_records()
-                    .into_iter()
-                    .partition(|record| entry_in(&names, &record.entry));
-                for record in stale {
-                    let _ = slot.remove_deleted(record.chapter.id);
-                }
-                live
-            });
+            .map_or_else(Vec::new, |slot| live_records(slot, &names));
         let reserved = records
             .iter()
-            .filter_map(|record| EntryName::parse(&record.entry).ok())
+            .flat_map(|record| &record.chapters)
+            .filter_map(|member| EntryName::parse(&member.entry).ok())
             .collect();
         let docs: Vec<_> = head.toc_docs()?.into_iter().flatten().collect();
         let package = head.package(&docs, &names, reserved);
@@ -837,55 +830,69 @@ impl Book {
             ChapterOp::UndoDelete { deleted } => {
                 gathered.record = records
                     .iter()
-                    .find(|record| record.chapter.id == *deleted)
+                    .find(|record| record.holds(*deleted))
                     .cloned();
+                gathered.restoring = BTreeSet::from([*deleted]);
             }
-            ChapterOp::Move { .. } | ChapterOp::Delete { .. } => {}
+            ChapterOp::UndoBatch { batch } => {
+                gathered.record = records
+                    .iter()
+                    .find(|record| record.batch == *batch)
+                    .cloned();
+                gathered.restoring = gathered
+                    .record
+                    .iter()
+                    .flat_map(DeletedRecord::ids)
+                    .collect();
+            }
+            ChapterOp::Move { .. } | ChapterOp::Delete { .. } | ChapterOp::DeleteMany { .. } => {}
         }
+        let restoring = gathered.restoring.clone();
         let mut plan = package.plan(&op, gathered)?;
         check_plan(&head, &package, &plan, &self.limits)?;
         let shown_name = shown
             .and_then(|ix| head.rows().get(ix.0 as usize))
             .and_then(|row| row.href.clone());
-        if let (Some(name), Some(record)) = (&plan.removed, &mut plan.record) {
-            let bytes = head
-                .zip()
-                .entry(name)
-                .ok_or_else(no_chapter_file)
-                .and_then(|entry| head.zip().read_entry(head.source(), entry, &self.limits))?;
-            record.crc32 = crc32fast::hash(&bytes);
-            record.bytes = hex_encode(&bytes);
-            record.chapter.deleted_at = crate::backup::now();
-            let highest = records.iter().map(|found| found.chapter.id.0).max();
-            record.chapter.id = DeletedId(highest.map_or(1, |id| id + 1));
-        }
+        let undoing = !restoring.is_empty();
         let mut link_writes = Vec::new();
         let mut warnings = Vec::new();
-        match &op {
-            ChapterOp::Delete { .. } => {
-                if let (Some(name), Some(record)) = (&plan.removed, &mut plan.record) {
-                    let documents = package.documents_except(name);
-                    let gone = BTreeSet::from([name.clone()]);
-                    let (rewritten, found) =
-                        sweep(&head, &documents, &gone, &self.limits).all_warnings();
-                    warnings = found;
-                    for chapter in rewritten {
-                        record.linking.push(chapter.window);
-                        link_writes.push((chapter.name, chapter.bytes));
-                    }
-                }
+        let mut kept_windows = Vec::new();
+        if undoing {
+            let found = self.undo_links(&head, &mut plan, &records, &restoring);
+            (link_writes, warnings, kept_windows) = (found.writes, found.warnings, found.kept);
+        } else if let Some(record) = &mut plan.record {
+            let highest = records
+                .iter()
+                .flat_map(|found| std::iter::once(found.batch).chain(found.ids()))
+                .map(|id| id.0)
+                .max()
+                .unwrap_or(0);
+            let deleted_at = crate::backup::now();
+            for (member, name) in record.chapters.iter_mut().zip(&plan.removed) {
+                let bytes = head
+                    .zip()
+                    .entry(name)
+                    .ok_or_else(no_chapter_file)
+                    .and_then(|entry| head.zip().read_entry(head.source(), entry, &self.limits))?;
+                member.crc32 = crc32fast::hash(&bytes);
+                member.bytes = hex_encode(&bytes);
             }
-            ChapterOp::UndoDelete { .. } => {
-                let found = self.undo_links(&head, &mut plan, &records);
-                link_writes = found.0;
-                warnings = found.1;
+            record.batch = DeletedId(highest + 1);
+            for (at, member) in record.chapters.iter_mut().enumerate() {
+                member.chapter.id = DeletedId(highest + 1 + at as u64);
+                member.chapter.batch = record.batch;
+                member.chapter.deleted_at = deleted_at;
             }
-            _ => {}
+            let gone: BTreeSet<EntryName> = plan.removed.iter().cloned().collect();
+            let documents = package.documents_except(&gone);
+            let (rewritten, found) = sweep(&head, &documents, &gone, &self.limits).all_warnings();
+            warnings = found;
+            for chapter in rewritten {
+                record.linking.push(chapter.window);
+                link_writes.push((chapter.name, chapter.bytes));
+            }
         }
-        let (restored, sidecar) = match &op {
-            ChapterOp::UndoDelete { deleted } => (Some(*deleted), None),
-            _ => (None, plan.record.as_ref()),
-        };
+        let sidecar = if undoing { None } else { plan.record.as_ref() };
         let mut writes = HashMap::new();
         let mut write = |name: &EntryName, new: &[u8], old: &[u8]| {
             if new != old {
@@ -910,9 +917,9 @@ impl Book {
         for (name, bytes) in &link_writes {
             writes.insert(name.clone(), NewEntry::deflate(name.clone(), bytes));
         }
-        let unchanged = writes.is_empty() && plan.added.is_none() && plan.removed.is_none();
+        let unchanged = writes.is_empty() && plan.added.is_empty() && plan.removed.is_empty();
         let landing_name = plan.landing.clone();
-        let deleted_id = sidecar.map(|record| record.chapter.id);
+        let deleted_id = sidecar.map(|record| record.batch);
         let mut report = if unchanged {
             CommitReport::nothing_to_do()
         } else {
@@ -936,8 +943,17 @@ impl Book {
         };
         report.warnings.append(&mut warnings);
         let current = self.read();
-        if let (Some(id), Some(slot)) = (restored, &state.slot) {
-            let _ = slot.remove_deleted(id);
+        if undoing && let (Some(record), Some(slot)) = (&plan.record, &state.slot) {
+            let mut left = record.clone();
+            left.chapters
+                .retain(|member| !restoring.contains(&member.chapter.id));
+            if left.chapters.is_empty() {
+                let _ = slot.remove_deleted(left.batch);
+            } else {
+                left.restore.clear();
+                left.linking = kept_windows;
+                let _ = slot.write_deleted(&left);
+            }
         }
         let row_of = |name: &EntryName| current.chapter_of_entry(name.as_str());
         Ok(Managed {
@@ -953,44 +969,78 @@ impl Book {
         head: &Reader<File>,
         plan: &mut PackagePlan,
         records: &[DeletedRecord],
-    ) -> (Vec<(EntryName, Vec<u8>)>, Vec<String>) {
+        restoring: &BTreeSet<DeletedId>,
+    ) -> Relinked {
         let mut writes = Vec::new();
         let mut warnings = Vec::new();
+        let mut kept = Vec::new();
         let Some(record) = &plan.record else {
-            return (writes, warnings);
+            return Relinked::default();
         };
+        let gone: BTreeSet<EntryName> = records
+            .iter()
+            .flat_map(|other| &other.chapters)
+            .filter(|member| !restoring.contains(&member.chapter.id))
+            .filter_map(|member| EntryName::parse(&member.entry).ok())
+            .collect();
+        let partial = record.ids().any(|id| !restoring.contains(&id));
         let mut left_plain = 0;
         for window in &record.linking {
-            let restored = EntryName::parse(&window.name).ok().and_then(|name| {
+            let found = EntryName::parse(&window.name).ok().and_then(|name| {
                 let entry = head.zip().entry(&name)?;
                 let current = head
                     .zip()
                     .read_entry(head.source(), entry, &self.limits)
                     .ok()?;
-                Some((name, window.undo(&current)?))
+                let before = window.undo(&current)?;
+                Some((name, current, before))
             });
-            match restored {
-                Some(found) => writes.push(found),
-                None => left_plain += 1,
+            let Some((name, current, before)) = found else {
+                left_plain += 1;
+                continue;
+            };
+            let now = match unwrap_links(&before, &name, &gone, &self.limits) {
+                Ok(Some(unwrapped)) => {
+                    warnings.extend(unwrapped.warnings);
+                    unwrapped.bytes
+                }
+                Ok(None) => before.clone(),
+                Err(_) => {
+                    left_plain += 1;
+                    continue;
+                }
+            };
+            if partial && now != before {
+                kept.push(LinkWindow::between(&name, &before, &now));
+            }
+            if now != current {
+                writes.push((name, now));
             }
         }
         if left_plain > 0 {
+            let whom = if restoring.len() == 1 {
+                "this chapter"
+            } else {
+                "these chapters"
+            };
             warnings.push(format!(
-                "{left_plain} chapters changed after the delete, so their links to this chapter stay as plain text."
+                "{left_plain} chapters changed after the delete, so their links to {whom} stay as plain text."
             ));
         }
-        let gone: BTreeSet<EntryName> = records
-            .iter()
-            .filter(|other| other.chapter.id != record.chapter.id)
-            .filter_map(|other| EntryName::parse(&other.entry).ok())
-            .collect();
-        if let Some((name, bytes)) = &mut plan.added
-            && let Ok(Some(unwrapped)) = unwrap_links(bytes.as_slice(), name, &gone, &self.limits)
-        {
-            *bytes = unwrapped.bytes;
-            warnings.extend(unwrapped.warnings);
+        for (name, bytes) in &mut plan.added {
+            if let Ok(Some(unwrapped)) = unwrap_links(bytes.as_slice(), name, &gone, &self.limits) {
+                if partial {
+                    kept.push(LinkWindow::between(name, bytes, &unwrapped.bytes));
+                }
+                *bytes = unwrapped.bytes;
+                warnings.extend(unwrapped.warnings);
+            }
         }
-        (writes, warnings)
+        Relinked {
+            writes,
+            warnings,
+            kept,
+        }
     }
 
     pub(crate) fn create(
@@ -1282,6 +1332,33 @@ impl Book {
 
 fn entry_in(names: &std::collections::BTreeSet<EntryName>, entry: &str) -> bool {
     EntryName::parse(entry).is_ok_and(|name| names.contains(&name))
+}
+
+#[derive(Default)]
+struct Relinked {
+    writes: Vec<(EntryName, Vec<u8>)>,
+    warnings: Vec<String>,
+    kept: Vec<LinkWindow>,
+}
+
+fn live_records(slot: &Slot, names: &BTreeSet<EntryName>) -> Vec<DeletedRecord> {
+    let mut live = Vec::new();
+    for mut record in slot.deleted_records() {
+        let before = record.chapters.len();
+        record
+            .chapters
+            .retain(|member| !entry_in(names, &member.entry));
+        if record.chapters.is_empty() {
+            let _ = slot.remove_deleted(record.batch);
+            continue;
+        }
+        if record.chapters.len() < before {
+            record.restore.clear();
+            let _ = slot.write_deleted(&record);
+        }
+        live.push(record);
+    }
+    live
 }
 
 pub(crate) fn no_chapter_file() -> Error {

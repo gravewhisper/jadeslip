@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use jadeslip_core::{DEFAULT_LIMITS, Reader};
 use jadeslip_e2e::{
-    App, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP, generated_book, largest_real_book, repo_root,
-    scratch_dir,
+    App, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SPACE, KEY_UP, MASK_CTRL, MASK_SHIFT, generated_book,
+    largest_real_book, repo_root, scratch_dir,
 };
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -1009,5 +1009,377 @@ fn the_native_save_picker_opens_on_the_test_output() {
         "the picker has its title"
     );
     drop(app);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+const KEY_HOME: u32 = 0xff50;
+const KEY_DELETE: u32 = 0xffff;
+
+const PICKS: &str = r"(()=>{
+  const element = (id) => document.getElementById(id);
+  const shown = [...document.querySelectorAll('#toc-spacer .row:not([hidden])')];
+  const focused = document.activeElement?.closest?.('#toc-list .row');
+  return {
+    count: element('selbar').hidden ? '' : element('sel-count').textContent,
+    remove: !element('selbar').hidden && !element('sel-delete').hidden,
+    multi: element('toc-list').getAttribute('aria-multiselectable'),
+    role: element('toc-list').getAttribute('role'),
+    options: shown.filter((row) => row.getAttribute('role') === 'option' && row.hasAttribute('aria-selected')).length,
+    picked: shown.filter((row) => row.getAttribute('aria-selected') === 'true').map((row) => Number(row.dataset.entry)).sort((a, b) => a - b),
+    painted: shown.filter((row) => row.classList.contains('sel')).length,
+    news: element('toc-live').textContent,
+    focused: focused ? Number(focused.dataset.entry) : null,
+  };
+})()";
+
+const DELETED_LINES: &str = r"[...document.querySelectorAll('#deleted-rows > div')].map((line) => ({ kind: line.className, text: line.querySelector('span').textContent, button: line.querySelector('button').textContent }))";
+
+fn picks(app: &mut App) -> Value {
+    app.js(PICKS)
+}
+
+fn click_row(app: &mut App, at: usize, held: u32) {
+    let row = rows(app)[at].clone();
+    app.click_with(
+        row["x"].as_f64().unwrap() - 60.0,
+        row["y"].as_f64().unwrap(),
+        held,
+    );
+}
+
+fn history_points(app: &mut App) -> u64 {
+    app.js("(async()=>(await (await import('/ipc.js')).historyList()).length)()")
+        .as_u64()
+        .unwrap()
+}
+
+fn open_deleted(app: &mut App) -> Vec<Value> {
+    click_id(app, "deleted-open");
+    wait_until(app, "the deleted list", |app| {
+        app.js("!document.getElementById('deleted-dialog').hidden") == json!(true)
+    });
+    app.js(DELETED_LINES).as_array().unwrap().clone()
+}
+
+fn click_deleted_line(app: &mut App, nth: usize) {
+    let spot = app.js(&format!(
+        "(()=>{{const b=document.querySelectorAll('#deleted-rows > div')[{nth}].querySelector('button').getBoundingClientRect();return {{x:b.left+b.width/2,y:b.top+b.height/2}}}})()"
+    ));
+    app.click(spot["x"].as_f64().unwrap(), spot["y"].as_f64().unwrap());
+}
+
+fn dialog_title(app: &mut App) -> Value {
+    app.js("document.getElementById('chapter-dialog-title').textContent")
+}
+
+fn wait_count(app: &mut App, count: &str) {
+    wait_until(app, &format!("the count {count:?}"), |app| {
+        picks(app)["count"] == json!(count)
+    });
+}
+
+fn focus_filter(app: &mut App) {
+    click_id(app, "filter");
+    wait_until(app, "the filter focus", |app| {
+        view(app)["active"] == json!("filter")
+    });
+}
+
+fn palette_run(app: &mut App, label: &str) {
+    click_id(app, "open-palette");
+    wait_until(app, "the palette", |app| {
+        app.js("!document.getElementById('palette').hidden") == json!(true)
+    });
+    app.js(&format!(
+        "(()=>{{const input=document.getElementById('palette-input');input.value={};input.dispatchEvent(new Event('input'))}})()",
+        json!(label)
+    ));
+    app.key(KEY_ENTER);
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
+fn picked_chapters_leave_in_one_save_and_come_back_one_by_one_or_together() {
+    let dir = new_scratch("many");
+    let path = copy_of("toc-nav-only", &dir);
+    let data = dir.join("data");
+    let mut app = App::launch_with_data_opt(Some(&path), &data);
+    app.wait_first_text();
+    install(&mut app);
+    wait_until(&mut app, "the contents", |app| titles(app).len() == 6);
+    let original = spine_names(&path);
+    let named = titles(&mut app);
+    app.key(KEY_E);
+    wait_mode(&mut app, "edit");
+    let empty = picks(&mut app);
+    assert_eq!(empty["role"], json!("listbox"));
+    assert_eq!(empty["multi"], json!("true"));
+    assert_eq!(
+        empty["options"],
+        json!(6),
+        "every row is an option with aria-selected"
+    );
+    assert_eq!(empty["count"], json!(""), "no count before a pick");
+
+    click_row(&mut app, 1, MASK_CTRL);
+    wait_count(&mut app, "1 selected");
+    click_row(&mut app, 3, MASK_SHIFT);
+    wait_count(&mut app, "3 selected");
+    click_row(&mut app, 5, MASK_CTRL);
+    wait_count(&mut app, "4 selected");
+    let chosen = picks(&mut app);
+    assert_eq!(chosen["picked"], json!([1, 2, 3, 5]));
+    assert_eq!(chosen["painted"], json!(4));
+    assert_eq!(chosen["news"], json!("4 chapters selected."));
+    assert_eq!(
+        chosen["remove"],
+        json!(true),
+        "Edit offers Delete beside the count"
+    );
+    assert_eq!(
+        view(&mut app)["where"],
+        json!("Position 1 of 6"),
+        "a pick opens nothing"
+    );
+    click_row(&mut app, 5, MASK_CTRL);
+    wait_count(&mut app, "3 selected");
+    click_row(&mut app, 5, MASK_CTRL);
+    wait_count(&mut app, "4 selected");
+    let points = history_points(&mut app);
+
+    click_id(&mut app, "sel-delete");
+    wait_until(&mut app, "the question", |app| {
+        view(app)["asking"] == json!(true)
+    });
+    assert_eq!(dialog_title(&mut app), json!("Delete 4 chapters?"));
+    click_id(&mut app, "chapter-dialog-ok");
+    wait_until(&mut app, "the rows to leave", |app| titles(app).len() == 2);
+    wait_until(&mut app, "the undo bar", |app| {
+        view(app)["undo"] == json!(true)
+    });
+    assert_eq!(
+        app.js("document.getElementById('undo-text').textContent"),
+        json!("Deleted 4 chapters.")
+    );
+    assert_eq!(titles(&mut app), vec![named[0].clone(), named[4].clone()]);
+    assert_eq!(
+        spine_names(&path),
+        vec![original[0].clone(), original[4].clone()]
+    );
+    assert_eq!(
+        history_points(&mut app),
+        points + 1,
+        "the batch is one save"
+    );
+    assert_eq!(
+        picks(&mut app)["count"],
+        json!(""),
+        "the picks leave with the rows"
+    );
+    validator_clean(&path);
+
+    let lines = open_deleted(&mut app);
+    assert_eq!(lines.len(), 5, "a batch line and four members: {lines:?}");
+    assert_eq!(lines[0]["kind"], json!("deleted-batch"));
+    assert_eq!(lines[0]["text"], json!("4 chapters deleted together"));
+    assert_eq!(lines[0]["button"], json!("Restore all 4"));
+    let mut members: Vec<String> = lines[1..]
+        .iter()
+        .inspect(|line| {
+            assert_eq!(line["kind"], json!("deleted-row member"));
+            assert_eq!(line["button"], json!("Restore"));
+        })
+        .map(|line| line["text"].as_str().unwrap().to_owned())
+        .collect();
+    members.sort();
+    let mut gone = vec![
+        named[1].clone(),
+        named[2].clone(),
+        named[3].clone(),
+        named[5].clone(),
+    ];
+    gone.sort();
+    assert_eq!(members, gone);
+    let middle = lines
+        .iter()
+        .position(|line| line["text"] == json!(named[2]))
+        .unwrap();
+    click_deleted_line(&mut app, middle);
+    wait_until(&mut app, "one row back", |app| titles(app).len() == 3);
+    assert_eq!(
+        spine_names(&path),
+        vec![
+            original[0].clone(),
+            original[2].clone(),
+            original[4].clone()
+        ],
+        "the one chapter went back to its place"
+    );
+    validator_clean(&path);
+
+    let left = open_deleted(&mut app);
+    assert_eq!(left.len(), 4, "the batch keeps the other three: {left:?}");
+    assert_eq!(left[0]["text"], json!("3 chapters deleted together"));
+    assert_eq!(left[0]["button"], json!("Restore all 3"));
+    click_deleted_line(&mut app, 0);
+    wait_until(&mut app, "the batch back", |app| titles(app).len() == 6);
+    wait_until(&mut app, "the restore toast", |app| {
+        view(app)["toast"] == json!("3 chapters restored.")
+    });
+    assert_eq!(titles(&mut app), named);
+    assert_eq!(
+        spine_names(&path),
+        original,
+        "every chapter is back in place"
+    );
+    wait_until(&mut app, "the empty deleted list", |app| {
+        view(app)["deleted"] == json!("")
+    });
+    validator_clean(&path);
+    app.close();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "real app: tests/e2e/headless.sh"]
+fn keys_pick_rows_read_deletes_through_the_palette_and_undo_brings_the_batch_back() {
+    let dir = new_scratch("keys");
+    let path = copy_of("toc-nav-only", &dir);
+    let data = dir.join("data");
+    let mut app = App::launch_with_data_opt(Some(&path), &data);
+    app.wait_first_text();
+    install(&mut app);
+    wait_until(&mut app, "the contents", |app| titles(app).len() == 6);
+    let original = spine_names(&path);
+
+    focus_filter(&mut app);
+    app.key(KEY_DOWN);
+    wait_until(&mut app, "the current row to take focus", |app| {
+        picks(app)["focused"] == json!(0)
+    });
+    app.key(KEY_DOWN);
+    wait_until(&mut app, "the next row", |app| {
+        picks(app)["focused"] == json!(1)
+    });
+    app.key(KEY_SPACE);
+    wait_count(&mut app, "1 selected");
+    app.key_with(KEY_DOWN, MASK_SHIFT);
+    app.key_with(KEY_DOWN, MASK_SHIFT);
+    wait_count(&mut app, "3 selected");
+    let range = picks(&mut app);
+    assert_eq!(range["picked"], json!([1, 2, 3]));
+    assert_eq!(range["focused"], json!(3));
+    assert_eq!(
+        range["remove"],
+        json!(false),
+        "Read keeps Delete out of the bar"
+    );
+    assert_eq!(
+        view(&mut app)["where"],
+        json!("Position 1 of 6"),
+        "the keys open nothing"
+    );
+    app.key(KEY_ESCAPE);
+    wait_count(&mut app, "");
+    assert_eq!(picks(&mut app)["news"], json!("Selection cleared."));
+    assert_eq!(view(&mut app)["mode"], json!("read"));
+    app.key(KEY_SPACE);
+    app.key(KEY_DOWN);
+    app.key(KEY_DOWN);
+    app.key_with(KEY_SPACE, MASK_CTRL);
+    wait_count(&mut app, "2 selected");
+    assert_eq!(picks(&mut app)["picked"], json!([3, 5]));
+    app.key(KEY_DELETE);
+    app.key(KEY_UP);
+    wait_until(&mut app, "the key after Delete", |app| {
+        picks(app)["focused"] == json!(4)
+    });
+    assert_eq!(
+        view(&mut app)["asking"],
+        json!(false),
+        "Delete is an Edit key"
+    );
+
+    palette_run(&mut app, "Delete the selected chapters");
+    wait_until(&mut app, "the question", |app| {
+        view(app)["asking"] == json!(true)
+    });
+    assert_eq!(dialog_title(&mut app), json!("Delete 2 chapters?"));
+    click_id(&mut app, "chapter-dialog-ok");
+    wait_until(&mut app, "the rows to leave", |app| titles(app).len() == 4);
+    assert_eq!(
+        spine_names(&path),
+        vec![
+            original[0].clone(),
+            original[1].clone(),
+            original[2].clone(),
+            original[4].clone()
+        ]
+    );
+    wait_until(&mut app, "the undo bar", |app| {
+        view(app)["undo"] == json!(true)
+    });
+    click_id(&mut app, "undo-action");
+    wait_until(&mut app, "the rows back", |app| titles(app).len() == 6);
+    assert_eq!(spine_names(&path), original, "undo puts both back in place");
+    wait_until(&mut app, "the first restored chapter", |app| {
+        view(app)["where"] == json!("Position 4 of 6")
+    });
+    validator_clean(&path);
+
+    app.key(KEY_E);
+    wait_mode(&mut app, "edit");
+    focus_filter(&mut app);
+    app.key(KEY_DOWN);
+    app.key(KEY_HOME);
+    wait_until(&mut app, "the first row", |app| {
+        picks(app)["focused"] == json!(0)
+    });
+    app.key(KEY_DOWN);
+    app.key(KEY_DOWN);
+    app.key(KEY_SPACE);
+    app.key_with(KEY_DOWN, MASK_SHIFT);
+    wait_count(&mut app, "2 selected");
+    assert_eq!(picks(&mut app)["picked"], json!([2, 3]));
+    app.key(KEY_DELETE);
+    wait_until(&mut app, "the question", |app| {
+        view(app)["asking"] == json!(true)
+    });
+    assert_eq!(dialog_title(&mut app), json!("Delete 2 chapters?"));
+    click_id(&mut app, "chapter-dialog-cancel");
+    wait_until(&mut app, "the row to get focus back", |app| {
+        view(app)["asking"] == json!(false) && picks(app)["focused"] == json!(3)
+    });
+    assert_eq!(
+        picks(&mut app)["count"],
+        json!("2 selected"),
+        "cancel keeps the picks"
+    );
+    app.key(KEY_DELETE);
+    wait_until(&mut app, "the question again", |app| {
+        view(app)["asking"] == json!(true)
+    });
+    click_id(&mut app, "chapter-dialog-ok");
+    wait_until(&mut app, "the rows to leave", |app| titles(app).len() == 4);
+    assert_eq!(
+        spine_names(&path),
+        vec![
+            original[0].clone(),
+            original[1].clone(),
+            original[4].clone(),
+            original[5].clone()
+        ]
+    );
+    wait_until(&mut app, "the next kept chapter", |app| {
+        view(app)["where"] == json!("Position 3 of 4")
+    });
+    wait_until(&mut app, "the undo bar", |app| {
+        view(app)["undo"] == json!(true)
+    });
+    click_id(&mut app, "undo-action");
+    wait_until(&mut app, "the rows back", |app| titles(app).len() == 6);
+    assert_eq!(spine_names(&path), original);
+    validator_clean(&path);
+    app.close();
     let _ = fs::remove_dir_all(&dir);
 }

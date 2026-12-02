@@ -368,6 +368,10 @@ impl App {
         self.op(&json!({"op": "click", "x": x, "y": y}));
     }
 
+    pub fn click_with(&mut self, x: f64, y: f64, state: u32) {
+        self.op(&json!({"op": "click", "x": x, "y": y, "state": state}));
+    }
+
     pub fn right_click(&mut self, x: f64, y: f64) {
         self.op(&json!({"op": "right_click", "x": x, "y": y}));
     }

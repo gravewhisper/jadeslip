@@ -63,3 +63,81 @@ export function dropSpot(toc, shown, row, lower, moved) {
   }
   return { row: rowRef(toc, target), after: lower };
 }
+
+export const noSelection = () => ({ picked: new Set(), anchor: null, base: new Set() });
+
+const pickable = (toc, at) => rowActions(toc, at).delete;
+
+function pickRange(toc, shown, state, entry, from) {
+  const to = shown.indexOf(entry);
+  if (to < 0) return state;
+  const kept = state.anchor !== null && shown.includes(state.anchor);
+  const base = kept ? state.base : new Set(state.picked);
+  const found = shown.indexOf(kept ? state.anchor : from ?? entry);
+  const start = found < 0 ? to : found;
+  const picked = new Set(base);
+  for (let row = Math.min(start, to); row <= Math.max(start, to); row += 1) {
+    if (pickable(toc, shown[row])) picked.add(shown[row]);
+  }
+  return { picked, anchor: shown[start], base };
+}
+
+export function selectionStep(state, action, toc, shown) {
+  if (action.type === 'clear') return noSelection();
+  if (!toc || !toc.entries[action.entry]) return state;
+  if (action.type === 'anchor') return { picked: state.picked, anchor: action.entry, base: new Set(state.picked) };
+  if (action.type === 'range') return pickRange(toc, shown, state, action.entry, action.from);
+  if (action.type !== 'toggle' || !pickable(toc, action.entry)) return state;
+  const picked = new Set(state.picked);
+  if (picked.has(action.entry)) picked.delete(action.entry);
+  else picked.add(action.entry);
+  return { picked, anchor: action.entry, base: new Set(picked) };
+}
+
+export function selectedRows(toc, state) {
+  if (!toc) return [];
+  return [...state.picked]
+    .filter((at) => pickable(toc, at))
+    .map((at) => ({ ix: toc.entries[at].ix, title: toc.entries[at].label }))
+    .sort((a, b) => a.ix - b.ix);
+}
+
+const chaptersText = (count) => `${count.toLocaleString('en-US')} ${count === 1 ? 'chapter' : 'chapters'}`;
+
+export const selectedText = (count) => `${count.toLocaleString('en-US')} selected`;
+
+export function selectionNews(before, after) {
+  if (before === after) return null;
+  if (after === 0) return 'Selection cleared.';
+  return `${chaptersText(after)} selected.`;
+}
+
+export function deleteAsk(rows) {
+  if (rows.length === 1) {
+    return {
+      title: `Delete "${rows[0].title}"?`,
+      text: 'The chapter leaves the book and its table of contents. You can restore it from the backup.',
+      ok: 'Delete chapter',
+    };
+  }
+  return {
+    title: `Delete ${chaptersText(rows.length)}?`,
+    text: 'They leave the book and its table of contents in one step. Undo brings them all back, and Deleted chapters can restore them one at a time or together.',
+    ok: `Delete ${chaptersText(rows.length)}`,
+  };
+}
+
+export function deletedGroups(rows) {
+  const groups = [];
+  for (const row of rows) {
+    const batch = row.batch ?? row.id;
+    const last = groups[groups.length - 1];
+    if (last && last.batch === batch) last.rows.push(row);
+    else groups.push({ batch, rows: [row] });
+  }
+  return groups;
+}
+
+export const restoredText = (count) => (count === 1 ? 'Chapter restored.' : `${chaptersText(count)} restored.`);
+
+export const deletedText = (rows) => (rows.length === 1 ? `Deleted "${rows[0].title}".` : `Deleted ${chaptersText(rows.length)}.`);

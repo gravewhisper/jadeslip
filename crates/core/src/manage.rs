@@ -4,6 +4,7 @@ mod plan;
 mod toc_edit;
 
 pub(crate) use check::{Problem, check_package, refusal_for};
+pub(crate) use links::LinkWindow;
 pub(crate) use links::{sweep, unwrap_links};
 pub(crate) use plan::{
     DeletedRecord, Doc, Gathered, Package, PackagePlan, hex_decode, hex_encode, stylesheets_of,
@@ -35,7 +36,9 @@ pub struct Spot {
     pub after: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub struct DeletedId(pub u64);
 
@@ -57,14 +60,22 @@ pub enum ChapterOp {
     Delete {
         chapter: ChapterIx,
     },
+    DeleteMany {
+        chapters: Vec<ChapterIx>,
+    },
     UndoDelete {
         deleted: DeletedId,
+    },
+    UndoBatch {
+        batch: DeletedId,
     },
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct DeletedChapter {
     pub id: DeletedId,
+    #[serde(default)]
+    pub batch: DeletedId,
     pub title: String,
     pub deleted_at: u64,
 }
@@ -219,10 +230,10 @@ pub(crate) fn check_plan<R: ReadAt>(
         limits,
     );
     let mut names: BTreeSet<EntryName> = head.entry_names();
-    if let Some((name, _)) = &plan.added {
+    for (name, _) in &plan.added {
         names.insert(name.clone());
     }
-    if let Some(name) = &plan.removed {
+    for name in &plan.removed {
         names.remove(name);
     }
     let after = check_package(

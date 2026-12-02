@@ -888,6 +888,7 @@ const palette = createPalette({
     { label: 'Move this chapter up', run: () => moveShown(-1) },
     { label: 'Move this chapter down', run: () => moveShown(1) },
     { label: 'Delete this chapter', run: () => chapters.removeShown() },
+    { label: 'Delete the selected chapters', run: () => chapters.removeMany(toc.selectedRows()) },
     { label: 'Restore a deleted chapter', run: () => chapters.openDeleted() },
     { label: 'Go to library', run: () => goLibrary() },
     { label: 'Open an EPUB', run: () => openPicked() },
@@ -1504,13 +1505,23 @@ const KEY_ACTIONS = {
   moveChapterDown: () => moveShown(1),
   renameChapter: renameShown,
   dragCancel: () => toc.cancelDrag(),
+  rowNext: () => toc.stepRow(1, false),
+  rowPrev: () => toc.stepRow(-1, false),
+  extendNext: () => toc.stepRow(1, true),
+  extendPrev: () => toc.stepRow(-1, true),
+  rowFirst: () => toc.edgeRow(false),
+  rowLast: () => toc.edgeRow(true),
+  toggleRow: () => toc.toggleFocused(),
+  openRow: () => toc.openFocused(),
+  clearSelection: () => toc.clearSelection(),
+  deleteSelected: () => chapters.removeMany(toc.selectedOrFocused()),
   textLarger: () => sizeText(() => prefs.bumpFont(1)),
   textSmaller: () => sizeText(() => prefs.bumpFont(-1)),
   textReset: () => sizeText(() => prefs.resetFont()),
 };
 
 function onKey(event) {
-  const action = actionForKey(describeKey(event), currentLook(), { contentsOver, comfort: prefs.isComfortOpen(), focus: focus.isOn(), fullscreen: focus.isFullscreen(), search: search.isOpen(), dragging: toc.isDragging() });
+  const action = actionForKey(describeKey(event), currentLook(), { contentsOver, comfort: prefs.isComfortOpen(), focus: focus.isOn(), fullscreen: focus.isFullscreen(), search: search.isOpen(), dragging: toc.isDragging(), selecting: toc.hasSelection() });
   if (!action) return;
   event.preventDefault();
   KEY_ACTIONS[action]();

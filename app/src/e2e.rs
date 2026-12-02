@@ -435,15 +435,16 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                 command["x"].as_f64().unwrap_or(0.0),
                 command["y"].as_f64().unwrap_or(0.0),
             );
+            let held = command["state"].as_u64().unwrap_or(0) as u32;
             on_webview(app, move |view| {
                 synth::motion(view, x, y);
-                synth::button(view, x, y, gdk_sys::GDK_BUTTON_PRESS, 0);
+                synth::button(view, x, y, gdk_sys::GDK_BUTTON_PRESS, held);
                 synth::button(
                     view,
                     x,
                     y,
                     gdk_sys::GDK_BUTTON_RELEASE,
-                    gdk_sys::GDK_BUTTON1_MASK,
+                    gdk_sys::GDK_BUTTON1_MASK | held,
                 );
             });
             json!({"ok": true}).to_string()

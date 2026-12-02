@@ -220,14 +220,14 @@ impl Slot {
             .filter_map(|entry| fs::read(entry.ok()?.path()).ok())
             .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
             .collect();
-        records.sort_by_key(|record| record.chapter.id);
+        records.sort_by_key(|record| record.batch);
         records
     }
 
     pub(crate) fn write_deleted(&self, record: &DeletedRecord) -> io::Result<()> {
         let dir = self.deleted_dir();
         fs::create_dir_all(&dir)?;
-        let name = format!("{}.json", record.chapter.id.0);
+        let name = format!("{}.json", record.batch.0);
         let path = dir.join(name);
         let temp = TempFile::beside(&path)?;
         temp.file().write_all(&serde_json::to_vec(record)?)?;

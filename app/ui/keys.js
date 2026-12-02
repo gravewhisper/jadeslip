@@ -35,6 +35,7 @@ const isPaletteKey = (key) => (isCtrl(key, 'k') && !key.shift) || (isCtrl(key, '
 function escapeAction(key, look, layers) {
   if (ESCAPE_OF_LOOK[look]) return ESCAPE_OF_LOOK[look];
   if (layers.comfort) return 'comfortClose';
+  if (layers.selecting && key.onRow) return 'clearSelection';
   if (layers.contentsOver) return 'paneEsc';
   if (key.inField) return 'paneEsc';
   if (look === 'edit') return 'esc';
@@ -63,6 +64,18 @@ const inField = (key, look) => (look === 'edit' && isCtrl(key, 's') ? 'saveKey' 
 
 const REORDER_KEYS = { ArrowUp: 'moveChapterUp', ArrowDown: 'moveChapterDown' };
 
+const ROW_KEYS = { ArrowDown: 'rowNext', ArrowUp: 'rowPrev', Home: 'rowFirst', End: 'rowLast', Enter: 'openRow' };
+
+const EXTEND_KEYS = { ArrowDown: 'extendNext', ArrowUp: 'extendPrev' };
+
+function onRow(key, look) {
+  if (key.key === ' ' && !key.shift) return 'toggleRow';
+  if (key.ctrl) return null;
+  if (key.shift) return EXTEND_KEYS[key.key] ?? null;
+  if (key.key === 'Delete') return look === 'edit' ? 'deleteSelected' : null;
+  return ROW_KEYS[key.key] ?? null;
+}
+
 function altAction(key, look) {
   if (key.ctrl || key.shift || key.meta || key.composing) return null;
   if (key.key === 'ArrowLeft') return look === 'read' || look === 'edit' ? 'back' : null;
@@ -89,6 +102,8 @@ export function actionForKey(key, look, layers = {}) {
   if (key.key === 'Escape') return key.ctrl ? null : escapeAction(key, look, layers);
   if (look === 'overlay' || look === 'dialog') return null;
   if (look === 'palette') return isPaletteKey(key) ? 'paletteClose' : PALETTE_KEYS[key.key] ?? null;
+  const rowAction = key.onRow && (look === 'read' || look === 'edit') ? onRow(key, look) : null;
+  if (rowAction) return rowAction;
   if (key.ctrl && SIZE_KEYS[key.key]) return SIZE_KEYS[key.key];
   if (isPaletteKey(key)) return 'palette';
   if (isCtrl(key, 'f') && !key.shift) return 'search';
@@ -116,6 +131,7 @@ export const describeKey = (event) => ({
   inSearch: event.target?.id === 'search-input',
   onControl: event.target?.localName === 'button',
   onBook: Boolean(event.target?.closest?.('[data-key]')),
+  onRow: Boolean(event.target?.closest?.('#toc-list .row')),
 });
 
 const both = (keys) => ({ read: keys, edit: keys });
@@ -162,6 +178,16 @@ export const BINDINGS = [
   { group: 'Editing', action: 'renameChapter', label: 'Rename this chapter', keys: { edit: ['F2'] } },
   { group: 'Editing', action: 'moveChapterUp', label: 'Move this chapter up', keys: { edit: ['Alt ↑'] } },
   { group: 'Editing', action: 'moveChapterDown', label: 'Move this chapter down', keys: { edit: ['Alt ↓'] } },
+  { group: 'Contents list', action: 'openRow', label: 'Open the row', keys: both(['Enter']) },
+  { group: 'Contents list', action: 'rowNext', label: 'Next row, or the first row from the filter', keys: both(['↓']) },
+  { group: 'Contents list', action: 'rowPrev', label: 'Previous row', keys: both(['↑']) },
+  { group: 'Contents list', action: 'rowFirst', label: 'First row', keys: both(['Home']) },
+  { group: 'Contents list', action: 'rowLast', label: 'Last row', keys: both(['End']) },
+  { group: 'Contents list', action: 'toggleRow', label: 'Select or unselect the row, also Ctrl with a click', keys: both(['Space', 'Ctrl Space']) },
+  { group: 'Contents list', action: 'extendNext', label: 'Select down to the next row, also Shift with a click', keys: both(['Shift ↓']) },
+  { group: 'Contents list', action: 'extendPrev', label: 'Select up to the previous row', keys: both(['Shift ↑']) },
+  { group: 'Contents list', action: 'clearSelection', label: 'Clear the selection', buttons: ['sel-clear'], keys: both(['Esc']) },
+  { group: 'Contents list', action: 'deleteSelected', label: 'Delete the selected chapters, in Edit', buttons: ['sel-delete'], keys: { edit: ['Delete'] } },
 ];
 
 export const keysOf = (binding, look) => (binding.keys[look] ?? binding.keys.read ?? binding.keys.edit ?? Object.values(binding.keys)[0]).join(' or ');

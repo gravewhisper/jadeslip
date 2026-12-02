@@ -23,7 +23,7 @@ What it does:
 1. It refuses to start if a run of this skill is still up, or if another headless run holds `$XDG_RUNTIME_DIR/jadeslip-headless.lock` (an e2e suite or `scripts/verify.sh`). There is one `SS-TEST` output per machine, so two runs never share it. If the lock is held, wait. Do not start beside it.
 2. It builds `target/e2e/release/jadeslip --features e2e` and `jadeslip-worker` the same way `tests/e2e/run.sh` does. That takes about 12 s when the binary is fresh and several minutes after core changes. Fixtures are generated only if they are missing.
 3. It makes a run folder, `target/verify-app/<YYYYmmdd-HHMMSS>/`, and points `target/verify-app/current` at it. The folder holds `data/` (`JADESLIP_DATA_DIR`, an empty data folder), `xdg/` (`XDG_DATA_HOME`, so trash moves stay inside the run), `tmp/`, `books/`, `evidence/`, `ctl.sock`, `app.log`, `headless.log`, `app.pid`, `headless.pid`, `commit` and `dirty`.
-4. It copies `--book` into `books/` and opens the copy. The original is never written. `fixtures/real` must never be edited.
+4. It copies `--book` into `books/`, makes the copy writable (the books in `fixtures/real` are read-only, and a read-only copy refuses every save), and opens the copy. The original is never written. `fixtures/real` must never be edited.
 5. It waits until the page is usable. With a book, that is the page's own `ss-first-text` performance mark, set after two painted frames. With no book, it is `#library` shown. Expect under 1 s. A book that fails to open makes launch fail with the app's own message from `#open-failure-text`.
 
 It prints `run:`, `book:` and `evidence:` when it is ready. A non-zero exit means it is not ready: read `app.log` and `headless.log` in the run folder, then run `stop.sh`.
@@ -46,6 +46,7 @@ Every command appends a line to `evidence/journal.log`: the action, its target a
 $S/ctl.sh click '#toggle-search'              real click at the element's centre
 $S/ctl.sh click 'text=Add to shelf'           by visible text or aria-label
 $S/ctl.sh click 'book:text=Duplication'       inside the book (it renders in #book-host's shadow root)
+$S/ctl.sh click '#toc-list .row' ctrl         with Ctrl (or shift) held through the press and release
 $S/ctl.sh type 'duplication'                  key events into whatever has focus
 $S/ctl.sh key Escape | key e | key s ctrl     named keys or one character, with ctrl/shift/alt
 $S/ctl.sh wait "document.getElementById('search-action').textContent === 'Rerun'" 30

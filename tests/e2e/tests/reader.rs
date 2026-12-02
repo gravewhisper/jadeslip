@@ -1173,7 +1173,25 @@ fn space_and_arrows_at_the_end_of_a_chapter_in_a_field_and_in_edit() {
     let here = view(&mut app);
 
     app.js("(()=>{document.getElementById('filter').focus();return true})()");
-    for key in [KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_SPACE] {
+    app.key(KEY_DOWN);
+    settle(120);
+    let from_filter = view(&mut app);
+    assert_eq!(
+        from_filter["where"], here["where"],
+        "Down from the filter turns no page"
+    );
+    assert_eq!(
+        from_filter["top"], here["top"],
+        "Down from the filter scrolls no page"
+    );
+    assert_eq!(
+        app.js("document.activeElement.matches('#toc-list .row')"),
+        json!(true),
+        "Down from the filter goes to the contents rows"
+    );
+
+    app.js("(()=>{document.getElementById('filter').focus();return true})()");
+    for key in [KEY_RIGHT, KEY_LEFT, KEY_SPACE] {
         app.key(key);
     }
     app.type_text("e");

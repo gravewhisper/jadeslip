@@ -217,6 +217,7 @@ def check(path):
                 problems.append("duplicate navPoint id")
             targets = []
             last = 0
+            orders = [point.get("playOrder") for point in points if point.get("playOrder") is not None]
             for point in points:
                 content = point.find(f"{NCX_NS}content")
                 if content is None or not content.get("src"):
@@ -234,6 +235,12 @@ def check(path):
                     if not order.isdigit() or int(order) <= last:
                         problems.append("playOrder does not rise")
                     last = int(order) if order.isdigit() else last
+            if orders and all(order.isdigit() for order in orders):
+                numbers = sorted(set(int(order) for order in orders))
+                if numbers[0] != 1:
+                    problems.append("playOrder does not start at 1")
+                if numbers[-1] != len(numbers):
+                    problems.append("playOrder has gaps")
             summary["ncx_links"] = len(targets)
             summary["ncx_ordered"] = in_spine_order(targets, spine_order)
     return problems, summary

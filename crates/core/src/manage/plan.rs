@@ -1,8 +1,8 @@
 use super::links::LinkWindow;
 use super::toc_edit::{DocEdits, Removal, entry_markup, subtree_end};
 use super::{
-    ChapterOp, DeletedChapter, InverseEdit, NewBookMeta, RowRef, Spot, UNTITLED, apply_inverse,
-    clean_title, encode_text, invert, with_ws, ws_start, xml_escape,
+    ChapterOp, DeletedChapter, DeletedId, InverseEdit, NewBookMeta, RowRef, Spot, UNTITLED,
+    apply_inverse, clean_title, encode_text, invert, with_ws, ws_start, xml_escape,
 };
 use crate::book::ChapterRow;
 use crate::chapter::ChapterModel;
@@ -48,14 +48,15 @@ pub(crate) struct Gathered {
     pub(crate) chapter: Option<ChapterModel>,
     pub(crate) stylesheets: Vec<String>,
     pub(crate) record: Option<DeletedRecord>,
+    pub(crate) restoring: BTreeSet<DeletedId>,
 }
 
 pub(crate) struct PackagePlan {
     pub(crate) opf: Vec<u8>,
     pub(crate) docs: Vec<Vec<u8>>,
     pub(crate) chapter: Option<(EntryName, Vec<u8>)>,
-    pub(crate) added: Option<(EntryName, Vec<u8>)>,
-    pub(crate) removed: Option<EntryName>,
+    pub(crate) added: Vec<(EntryName, Vec<u8>)>,
+    pub(crate) removed: Vec<EntryName>,
     pub(crate) delta: i64,
     pub(crate) landing: Option<EntryName>,
     pub(crate) record: Option<DeletedRecord>,
@@ -76,8 +77,7 @@ pub(crate) struct RestoreDoc {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub(crate) struct DeletedRecord {
-    pub(crate) version: u32,
+pub(crate) struct DeletedMember {
     pub(crate) chapter: DeletedChapter,
     pub(crate) entry: String,
     pub(crate) bytes: String,
@@ -87,11 +87,89 @@ pub(crate) struct DeletedRecord {
     pub(crate) row_text: String,
     pub(crate) spine_at: u32,
     pub(crate) prev_idref: Option<String>,
-    pub(crate) restore: Vec<RestoreDoc>,
     pub(crate) toc: Vec<(String, Vec<SavedDocEntry>)>,
-    #[serde(default)]
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(from = "StoredRecord")]
+pub(crate) struct DeletedRecord {
+    pub(crate) version: u32,
+    pub(crate) batch: DeletedId,
+    pub(crate) rows: u32,
+    pub(crate) chapters: Vec<DeletedMember>,
+    pub(crate) restore: Vec<RestoreDoc>,
     pub(crate) linking: Vec<LinkWindow>,
 }
+
+#[derive(Deserialize)]
+struct BatchRecord {
+    batch: DeletedId,
+    rows: u32,
+    chapters: Vec<DeletedMember>,
+    restore: Vec<RestoreDoc>,
+    #[serde(default)]
+    linking: Vec<LinkWindow>,
+}
+
+#[derive(Deserialize)]
+struct SingleRecord {
+    #[serde(flatten)]
+    member: DeletedMember,
+    restore: Vec<RestoreDoc>,
+    #[serde(default)]
+    linking: Vec<LinkWindow>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredRecord {
+    Batch(BatchRecord),
+    Single(SingleRecord),
+}
+
+impl From<StoredRecord> for DeletedRecord {
+    fn from(stored: StoredRecord) -> DeletedRecord {
+        let (batch, rows, mut chapters, restore, linking) = match stored {
+            StoredRecord::Batch(found) => (
+                found.batch,
+                found.rows,
+                found.chapters,
+                found.restore,
+                found.linking,
+            ),
+            StoredRecord::Single(found) => (
+                found.member.chapter.id,
+                1,
+                vec![found.member],
+                found.restore,
+                found.linking,
+            ),
+        };
+        for member in &mut chapters {
+            member.chapter.batch = batch;
+        }
+        DeletedRecord {
+            version: BATCH_VERSION,
+            batch,
+            rows,
+            chapters,
+            restore,
+            linking,
+        }
+    }
+}
+
+impl DeletedRecord {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = DeletedId> + '_ {
+        self.chapters.iter().map(|member| member.chapter.id)
+    }
+
+    pub(crate) fn holds(&self, id: DeletedId) -> bool {
+        self.ids().any(|found| found == id)
+    }
+}
+
+const BATCH_VERSION: u32 = 3;
 
 pub(crate) struct HeadingSpans {
     pub(crate) title: Option<(Span, String)>,
@@ -451,6 +529,40 @@ fn depth_fix(
     }))
 }
 
+fn play_order_fix(toc: &TocDoc, edits: &[SourceEdit]) -> Vec<SourceEdit> {
+    let orders: Vec<Span> = toc
+        .entries
+        .iter()
+        .filter_map(|entry| entry.play_order)
+        .collect();
+    let dense = orders.iter().enumerate().all(|(seen, span)| {
+        toc.source[span.range()].trim().parse::<u64>().ok() == Some(seen as u64 + 1)
+    });
+    if toc.kind != TocSource::Ncx || !dense {
+        return Vec::new();
+    }
+    let mut spans: Vec<Span> = edits.iter().map(|edit| edit.span).collect();
+    spans.sort_by_key(|span| (span.start, span.end));
+    let mut number = 0u64;
+    let mut fixes = Vec::new();
+    for span in orders {
+        let next = spans.partition_point(|cut| cut.end <= span.start);
+        match spans.get(next) {
+            Some(cut) if cut.start <= span.start && span.end <= cut.end => continue,
+            Some(cut) if cut.start < span.end => return Vec::new(),
+            _ => {}
+        }
+        number += 1;
+        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {
+            fixes.push(SourceEdit {
+                span,
+                text: number.to_string(),
+            });
+        }
+    }
+    fixes
+}
+
 fn finish_toc(toc: &TocDoc, edits: DocEdits, limits: &Limits) -> Result<Vec<u8>, Error> {
     let text = splice(&toc.source, edits.finish());
     let orders_tracked = play_orders_ok(toc);
@@ -636,12 +748,13 @@ impl<'a> Package<'a> {
                 self.plan_rename(*row, &title, gathered.chapter)
             }
             ChapterOp::Move { row, to } => self.plan_move(*row, *to),
-            ChapterOp::Delete { chapter } => self.plan_delete(*chapter),
-            ChapterOp::UndoDelete { .. } => {
+            ChapterOp::Delete { chapter } => self.plan_delete(&[*chapter]),
+            ChapterOp::DeleteMany { chapters } => self.plan_delete(chapters),
+            ChapterOp::UndoDelete { .. } | ChapterOp::UndoBatch { .. } => {
                 let record = gathered
                     .record
                     .ok_or_else(|| refuse("That deleted chapter can no longer be restored."))?;
-                self.plan_undo(record)
+                self.plan_undo(record, &gathered.restoring)
             }
         }
     }
@@ -778,8 +891,8 @@ impl<'a> Package<'a> {
             opf,
             docs,
             chapter: None,
-            added: Some((file.clone(), text.into_bytes())),
-            removed: None,
+            added: vec![(file.clone(), text.into_bytes())],
+            removed: Vec::new(),
             delta: 1,
             landing: Some(file),
             record: None,
@@ -838,8 +951,8 @@ impl<'a> Package<'a> {
             opf,
             docs,
             chapter: written.and_then(|(name, bytes)| Some((name?, bytes))),
-            added: None,
-            removed: None,
+            added: Vec::new(),
+            removed: Vec::new(),
             delta: 0,
             landing: row.and_then(|row| self.name_of(row)),
             record: None,
@@ -906,8 +1019,8 @@ impl<'a> Package<'a> {
             opf: encode_text(self.opf.text_form, self.opf.source.clone()),
             docs,
             chapter: None,
-            added: None,
-            removed: None,
+            added: Vec::new(),
+            removed: Vec::new(),
             delta: 0,
             landing: None,
             record: None,
@@ -1227,8 +1340,8 @@ impl<'a> Package<'a> {
             opf,
             docs,
             chapter: None,
-            added: None,
-            removed: None,
+            added: Vec::new(),
+            removed: Vec::new(),
             delta: 0,
             landing: plan.moved.first().and_then(|&row| self.name_of(row)),
             record: None,
@@ -1236,81 +1349,122 @@ impl<'a> Package<'a> {
         })
     }
 
-    fn refs_to_item(&self, item: u32, except_row: u32) -> bool {
+    fn refs_to_item_outside(&self, item: u32, cutting: &HashSet<u32>) -> bool {
         self.spine_items
             .iter()
             .enumerate()
-            .any(|(row, found)| row as u32 != except_row && *found == Some(item))
+            .any(|(row, found)| *found == Some(item) && !cutting.contains(&(row as u32)))
     }
 
-    fn landing_after_delete(&self, row: u32) -> Option<EntryName> {
+    fn landing_after_delete(&self, cutting: &HashSet<u32>, first: u32) -> Option<EntryName> {
         let linear = |at: &u32| {
-            *at != row
+            !cutting.contains(at)
                 && self.rows[*at as usize].linear_ordinal.is_some()
                 && self.rows[*at as usize].href.is_some()
         };
-        (row + 1..self.rows.len() as u32)
+        (first + 1..self.rows.len() as u32)
             .find(linear)
-            .or_else(|| (0..row).rev().find(linear))
+            .or_else(|| (0..first).rev().find(linear))
             .and_then(|at| self.name_of(at))
     }
 
-    fn plan_delete(&self, chapter: ChapterIx) -> Result<PackagePlan, Error> {
-        let row = self.row(chapter)?;
-        let info = &self.rows[row as usize];
-        if info.is_nav {
+    fn title_of(&self, row: u32) -> String {
+        self.primary()
+            .and_then(|doc| doc.entry_for_rename(row))
+            .map(|at| self.docs[0].toc.entries[at as usize].label.clone())
+            .unwrap_or_else(|| format!("Chapter {}", row + 1))
+    }
+
+    fn plan_delete(&self, chapters: &[ChapterIx]) -> Result<PackagePlan, Error> {
+        let mut cut = chapters
+            .iter()
+            .map(|&ix| self.row(ix))
+            .collect::<Result<Vec<u32>, Error>>()?;
+        cut.sort_unstable();
+        cut.dedup();
+        let Some(&first) = cut.first() else {
+            return Err(refuse("Pick at least one chapter to delete."));
+        };
+        if cut.iter().any(|&row| self.rows[row as usize].is_nav) {
             return Err(refuse(
                 "This page is the book's table of contents, so it cannot be deleted.",
             ));
         }
+        let cutting: HashSet<u32> = cut.iter().copied().collect();
         let others_left = self
             .rows
             .iter()
             .enumerate()
-            .any(|(at, other)| at as u32 != row && !other.is_nav);
+            .any(|(at, other)| !cutting.contains(&(at as u32)) && !other.is_nav);
         if !others_left {
-            return Err(refuse(
-                "A book needs at least one chapter, so the last one cannot be deleted.",
-            ));
+            return Err(refuse(if cut.len() == 1 {
+                "A book needs at least one chapter, so the last one cannot be deleted."
+            } else {
+                "A book needs at least one chapter, so they cannot all be deleted."
+            }));
         }
         let source = &self.opf.source;
         let mut opf_edits = DocEdits::default();
-        let row_span = with_ws(source, self.opf.spine[row as usize].span);
-        opf_edits.cut(row_span);
-        let item = self.spine_items[row as usize];
-        let file = info.href.clone();
-        let mut removed = None;
-        let mut item_id = String::new();
-        let mut item_text = String::new();
-        if let Some(item) = item
-            && !self.refs_to_item(item, row)
-        {
+        let mut members: Vec<DeletedMember> = Vec::new();
+        let mut member_rows: HashMap<u32, usize> = HashMap::new();
+        let mut removed: Vec<EntryName> = Vec::new();
+        let mut items_seen: HashSet<u32> = HashSet::new();
+        for &row in &cut {
+            let row_span = with_ws(source, self.opf.spine[row as usize].span);
+            opf_edits.cut(row_span);
+            let Some(item) = self.spine_items[row as usize] else {
+                continue;
+            };
+            if !items_seen.insert(item) || self.refs_to_item_outside(item, &cutting) {
+                continue;
+            }
             let found = &self.opf.manifest[item as usize];
             let span = with_ws(source, found.span);
             opf_edits.cut(span);
-            item_id = found.id.clone();
-            item_text = source[span.range()].to_owned();
             let shared = self.item_files.iter().enumerate().any(|(at, other)| {
                 at as u32 != item && other.is_some() && *other == self.item_files[item as usize]
             });
-            if !shared {
-                removed = file.clone().filter(|name| self.names.contains(name));
-            }
+            let Some(name) = self.rows[row as usize]
+                .href
+                .clone()
+                .filter(|name| !shared && self.names.contains(name))
+            else {
+                continue;
+            };
+            member_rows.insert(row, members.len());
+            members.push(DeletedMember {
+                chapter: DeletedChapter {
+                    id: DeletedId(0),
+                    batch: DeletedId(0),
+                    title: self.title_of(row),
+                    deleted_at: 0,
+                },
+                entry: name.as_str().to_owned(),
+                bytes: String::new(),
+                crc32: 0,
+                item_id: found.id.clone(),
+                item_text: source[span.range()].to_owned(),
+                row_text: source[row_span.range()].to_owned(),
+                spine_at: row,
+                prev_idref: row
+                    .checked_sub(1)
+                    .map(|at| self.opf.spine[at as usize].idref.clone()),
+                toc: Vec::with_capacity(self.docs.len()),
+            });
+            removed.push(name);
         }
-        if let Some(name) = &removed {
-            let cut_all = self.opf.guide.iter().all(|guide| {
-                resolve_href(
-                    self.opf_name,
-                    guide.href.split('#').next().unwrap_or_default(),
-                )
+        let gone_files: BTreeSet<EntryName> = removed.iter().cloned().collect();
+        let points_gone = |href: &str| {
+            let path = href.split('#').next().unwrap_or_default();
+            resolve_href(self.opf_name, path)
                 .ok()
                 .flatten()
-                .as_ref()
-                    == Some(name)
-            });
+                .is_some_and(|name| gone_files.contains(&name))
+        };
+        if !gone_files.is_empty() {
+            let cut_all = self.opf.guide.iter().all(|guide| points_gone(&guide.href));
             for guide in &self.opf.guide {
-                let path = guide.href.split('#').next().unwrap_or_default();
-                if resolve_href(self.opf_name, path).ok().flatten().as_ref() == Some(name) {
+                if points_gone(&guide.href) {
                     opf_edits.cut(with_ws(source, guide.span));
                 }
             }
@@ -1318,67 +1472,70 @@ impl<'a> Package<'a> {
                 opf_edits.cut(with_ws(source, whole));
             }
         }
+        let member_files: HashMap<&str, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(at, member)| (member.entry.as_str(), at))
+            .collect();
         let opf_list = opf_edits.finish();
         let mut restore = vec![(self.opf_name.as_str().to_owned(), invert(source, &opf_list))];
-        let opf_text = splice(source, opf_list);
+        let opf = encode_text(self.opf.text_form, splice(source, opf_list));
         let mut docs = Vec::with_capacity(self.docs.len());
-        let mut saved = Vec::with_capacity(self.docs.len());
+        let mut saved_rows: Vec<Vec<(String, Vec<SavedDocEntry>)>> =
+            vec![Vec::with_capacity(self.docs.len()); members.len()];
         for doc in &self.docs {
             let count = doc.toc.entries.len();
             let gone: Vec<bool> = (0..count)
                 .map(|at| {
-                    doc.rows[at] == Some(row)
-                        || (doc.files[at].is_some() && doc.files[at] == removed)
+                    doc.rows[at].is_some_and(|row| cutting.contains(&row))
+                        || doc.files[at]
+                            .as_ref()
+                            .is_some_and(|file| gone_files.contains(file))
                 })
                 .collect();
-            let rows: Vec<SavedDocEntry> = (0..count)
-                .filter(|&at| gone[at])
-                .map(|at| SavedDocEntry {
-                    fragment: doc.fragments[at].clone(),
-                    label: doc.toc.entries[at].label.clone(),
-                })
-                .collect();
-            saved.push((doc.name.as_str().to_owned(), rows));
+            let mut saved: Vec<Vec<SavedDocEntry>> = vec![Vec::new(); members.len()];
+            for at in (0..count).filter(|&at| gone[at]) {
+                let owner = doc.rows[at]
+                    .and_then(|row| member_rows.get(&row).copied())
+                    .or_else(|| {
+                        doc.files[at]
+                            .as_ref()
+                            .and_then(|file| member_files.get(file.as_str()).copied())
+                    });
+                if let Some(owner) = owner {
+                    saved[owner].push(SavedDocEntry {
+                        fragment: doc.fragments[at].clone(),
+                        label: doc.toc.entries[at].label.clone(),
+                    });
+                }
+            }
+            for (rows, found) in saved_rows.iter_mut().zip(saved) {
+                rows.push((doc.name.as_str().to_owned(), found));
+            }
             let removal = Removal { gone };
             let mut edits = DocEdits::default();
             removal.apply(doc.toc, &mut edits);
-            if let Some(name) = &removed {
-                self.cut_other_links(doc, name, &mut edits);
-            }
+            self.cut_other_links(doc, &gone_files, &mut edits);
             let mut list = edits.finish();
             list.extend(depth_fix(doc.toc, &list, &self.limits)?);
+            list.extend(play_order_fix(doc.toc, &list));
             restore.push((doc.name.as_str().to_owned(), invert(&doc.toc.source, &list)));
             docs.push(encode_text(
                 doc.toc.text_form,
                 splice(&doc.toc.source, list),
             ));
         }
-        let opf = encode_text(self.opf.text_form, opf_text);
-        let title = self
-            .primary()
-            .and_then(|doc| doc.entry_for_rename(row))
-            .map(|at| self.docs[0].toc.entries[at as usize].label.clone())
-            .unwrap_or_else(|| format!("Chapter {}", row + 1));
-        let record = removed.as_ref().map(|name| {
+        for (member, rows) in members.iter_mut().zip(saved_rows) {
+            member.toc = rows;
+        }
+        let record = (!members.is_empty()).then(|| {
             let mut after = vec![&opf];
             after.extend(docs.iter());
             DeletedRecord {
-                version: 2,
-                chapter: DeletedChapter {
-                    id: super::DeletedId(0),
-                    title,
-                    deleted_at: 0,
-                },
-                entry: name.as_str().to_owned(),
-                bytes: String::new(),
-                crc32: 0,
-                item_id,
-                item_text,
-                row_text: source[row_span.range()].to_owned(),
-                spine_at: row,
-                prev_idref: row
-                    .checked_sub(1)
-                    .map(|at| self.opf.spine[at as usize].idref.clone()),
+                version: BATCH_VERSION,
+                batch: DeletedId(0),
+                rows: cut.len() as u32,
+                chapters: members,
                 restore: restore
                     .into_iter()
                     .zip(after)
@@ -1388,7 +1545,6 @@ impl<'a> Package<'a> {
                         edits,
                     })
                     .collect(),
-                toc: saved,
                 linking: Vec::new(),
             }
         });
@@ -1396,21 +1552,27 @@ impl<'a> Package<'a> {
             opf,
             docs,
             chapter: None,
-            added: None,
+            added: Vec::new(),
             removed,
-            delta: -1,
-            landing: self.landing_after_delete(row),
+            delta: -(cut.len() as i64),
+            landing: self.landing_after_delete(&cutting, first),
             record,
             restores_prior: false,
         })
     }
 
-    fn cut_other_links(&self, doc: &Doc<'a>, file: &EntryName, edits: &mut DocEdits) {
+    fn cut_other_links(&self, doc: &Doc<'a>, files: &BTreeSet<EntryName>, edits: &mut DocEdits) {
+        if files.is_empty() {
+            return;
+        }
         let source = &doc.toc.source;
         let points_there = |href: &str| {
             let path = href.split('#').next().unwrap_or_default();
             !has_url_scheme(path)
-                && resolve_href(doc.name, path).ok().flatten().as_ref() == Some(file)
+                && resolve_href(doc.name, path)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|name| files.contains(&name))
         };
         for list in &doc.toc.others {
             let hits: Vec<_> = list
@@ -1431,7 +1593,7 @@ impl<'a> Package<'a> {
         }
     }
 
-    pub(crate) fn documents_except(&self, removed: &EntryName) -> Vec<EntryName> {
+    pub(crate) fn documents_except(&self, removed: &BTreeSet<EntryName>) -> Vec<EntryName> {
         let is_toc = |name: &EntryName| self.docs.iter().any(|doc| doc.name == name);
         let mut names: Vec<EntryName> = self
             .opf
@@ -1440,25 +1602,46 @@ impl<'a> Package<'a> {
             .zip(&self.item_files)
             .filter(|(item, _)| matches!(item.media_type.as_str(), MIME_XHTML | "text/html"))
             .filter_map(|(_, file)| file.clone())
-            .filter(|name| name != removed && !is_toc(name) && self.names.contains(name))
+            .filter(|name| !removed.contains(name) && !is_toc(name) && self.names.contains(name))
             .collect();
         names.sort();
         names.dedup();
         names
     }
 
-    fn plan_undo(&self, record: DeletedRecord) -> Result<PackagePlan, Error> {
-        let file = EntryName::parse(&record.entry)
-            .map_err(|_| refuse("That deleted chapter can no longer be restored."))?;
-        if self.names.contains(&file) {
-            return Err(refuse(
-                "A file with this chapter's name is back in the book, so it cannot be restored.",
-            ));
+    fn plan_undo(
+        &self,
+        record: DeletedRecord,
+        restoring: &BTreeSet<DeletedId>,
+    ) -> Result<PackagePlan, Error> {
+        let members: Vec<&DeletedMember> = record
+            .chapters
+            .iter()
+            .filter(|member| restoring.contains(&member.chapter.id))
+            .collect();
+        if members.is_empty() {
+            return Err(refuse("That deleted chapter can no longer be restored."));
         }
-        let bytes = hex_decode(&record.bytes)
-            .filter(|bytes| crc32fast::hash(bytes) == record.crc32)
-            .ok_or_else(|| refuse("The saved copy of this chapter failed its check."))?;
+        let whole =
+            members.len() == record.chapters.len() && record.rows as usize == record.chapters.len();
+        let mut added = Vec::with_capacity(members.len());
+        for member in &members {
+            let file = EntryName::parse(&member.entry)
+                .map_err(|_| refuse("That deleted chapter can no longer be restored."))?;
+            if self.names.contains(&file) {
+                return Err(refuse(
+                    "A file with this chapter's name is back in the book, so it cannot be restored.",
+                ));
+            }
+            let bytes = hex_decode(&member.bytes)
+                .filter(|bytes| crc32fast::hash(bytes) == member.crc32)
+                .ok_or_else(|| refuse("The saved copy of this chapter failed its check."))?;
+            added.push((file, bytes));
+        }
         let exact = |name: &str, current: &[u8]| -> Option<String> {
+            if !whole {
+                return None;
+            }
             let saved = record.restore.iter().find(|doc| doc.name == name)?;
             if saved.after_crc != crc32fast::hash(current) {
                 return None;
@@ -1467,16 +1650,22 @@ impl<'a> Package<'a> {
             let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
             Some(apply_inverse(text, &saved.edits))
         };
+        let groups = self.restore_groups(&record, &members);
         let opf_now = encode_text(self.opf.text_form, self.opf.source.clone());
         let mut restores_prior = true;
-        let opf = match exact(self.opf_name.as_str(), &opf_now) {
-            Some(text) => encode_text(self.opf.text_form, text),
+        let (opf, delta) = match exact(self.opf_name.as_str(), &opf_now) {
+            Some(text) => (
+                encode_text(self.opf.text_form, text),
+                i64::from(record.rows),
+            ),
             None => {
                 restores_prior = false;
-                self.reinsert_in_opf(&record)?
+                (
+                    self.reinsert_in_opf(&members, &groups)?,
+                    members.len() as i64,
+                )
             }
         };
-        let after_row = self.row_after_restore(&record);
         let mut docs = Vec::with_capacity(self.docs.len());
         for doc in &self.docs {
             let now = encode_text(doc.toc.text_form, doc.toc.source.clone());
@@ -1484,47 +1673,79 @@ impl<'a> Package<'a> {
                 Some(text) => docs.push(encode_text(doc.toc.text_form, text)),
                 None => {
                     restores_prior = false;
-                    let rows: Vec<SavedDocEntry> = record
-                        .toc
-                        .iter()
-                        .find(|(name, _)| name == doc.name.as_str())
-                        .map(|(_, rows)| rows.clone())
-                        .unwrap_or_default();
-                    docs.push(self.reinsert_in_doc(doc, &file, after_row, rows)?);
+                    docs.push(self.reinsert_in_doc(doc, &members, &added, &groups)?);
                 }
             }
         }
+        let landing = added.first().map(|(file, _)| file.clone());
         Ok(PackagePlan {
             opf,
             docs,
             chapter: None,
-            added: Some((file.clone(), bytes)),
-            removed: None,
-            delta: 1,
-            landing: Some(file),
+            added,
+            removed: Vec::new(),
+            delta,
+            landing,
             record: Some(record),
             restores_prior,
         })
     }
 
-    fn row_after_restore(&self, record: &DeletedRecord) -> Option<u32> {
-        let by_name = record.prev_idref.as_deref().and_then(|idref| {
-            self.opf
-                .spine
-                .iter()
-                .position(|row| row.idref == idref)
-                .map(|at| at as u32)
-        });
-        by_name.or_else(|| {
-            record
-                .spine_at
-                .checked_sub(1)
-                .map(|at| at.min(self.rows.len() as u32 - 1))
-        })
+    fn restore_groups(
+        &self,
+        record: &DeletedRecord,
+        members: &[&DeletedMember],
+    ) -> Vec<(Option<u32>, Vec<usize>)> {
+        let spine_at: HashMap<&str, u32> = self
+            .opf
+            .spine
+            .iter()
+            .enumerate()
+            .map(|(at, row)| (row.idref.as_str(), at as u32))
+            .collect();
+        let by_item: HashMap<&str, &DeletedMember> = record
+            .chapters
+            .iter()
+            .map(|member| (member.item_id.as_str(), member))
+            .collect();
+        let last_row = self.rows.len().saturating_sub(1) as u32;
+        let mut groups: Vec<(Option<u32>, Vec<usize>)> = Vec::new();
+        for (at, member) in members.iter().enumerate() {
+            let mut walking = *member;
+            let mut steps = 0;
+            let anchor = loop {
+                let Some(idref) = walking.prev_idref.as_deref() else {
+                    break None;
+                };
+                if let Some(&row) = spine_at.get(idref) {
+                    break Some(row);
+                }
+                match by_item.get(idref) {
+                    Some(&earlier) if steps < record.chapters.len() => {
+                        walking = earlier;
+                        steps += 1;
+                    }
+                    _ => break walking.spine_at.checked_sub(1).map(|at| at.min(last_row)),
+                }
+            };
+            match groups.iter_mut().find(|(found, _)| *found == anchor) {
+                Some((_, list)) => list.push(at),
+                None => groups.push((anchor, vec![at])),
+            }
+        }
+        groups.sort_by_key(|(anchor, _)| *anchor);
+        groups
     }
 
-    fn reinsert_in_opf(&self, record: &DeletedRecord) -> Result<Vec<u8>, Error> {
-        if self.opf.ids.contains(&record.item_id) {
+    fn reinsert_in_opf(
+        &self,
+        members: &[&DeletedMember],
+        groups: &[(Option<u32>, Vec<usize>)],
+    ) -> Result<Vec<u8>, Error> {
+        if members
+            .iter()
+            .any(|member| self.opf.ids.contains(&member.item_id))
+        {
             return Err(refuse(
                 "Another entry now uses this chapter's id, so it cannot be restored.",
             ));
@@ -1532,57 +1753,77 @@ impl<'a> Package<'a> {
         let source = &self.opf.source;
         let last = self.opf.manifest.last().map(|item| item.span);
         let item_at = last.map_or(self.opf.manifest_end, |span| span.end) as usize;
-        let row_at = match self.row_after_restore(record) {
-            Some(row) => self.opf.spine[row as usize].span.end as usize,
-            None => ws_start(source, self.opf.spine[0].span.start as usize),
-        };
-        Ok(self.plan_of_opf(vec![
-            SourceEdit {
-                span: Span::new(item_at, item_at),
-                text: record.item_text.clone(),
-            },
-            SourceEdit {
+        let mut edits = vec![SourceEdit {
+            span: Span::new(item_at, item_at),
+            text: members
+                .iter()
+                .map(|member| member.item_text.as_str())
+                .collect(),
+        }];
+        for (anchor, list) in groups {
+            let row_at = match anchor {
+                Some(row) => self.opf.spine[*row as usize].span.end as usize,
+                None => ws_start(source, self.opf.spine[0].span.start as usize),
+            };
+            edits.push(SourceEdit {
                 span: Span::new(row_at, row_at),
-                text: record.row_text.clone(),
-            },
-        ]))
+                text: list
+                    .iter()
+                    .map(|&at| members[at].row_text.as_str())
+                    .collect(),
+            });
+        }
+        Ok(self.plan_of_opf(edits))
     }
 
     fn reinsert_in_doc(
         &self,
         doc: &Doc<'a>,
-        file: &EntryName,
-        after: Option<u32>,
-        rows: Vec<SavedDocEntry>,
+        members: &[&DeletedMember],
+        files: &[(EntryName, Vec<u8>)],
+        groups: &[(Option<u32>, Vec<usize>)],
     ) -> Result<Vec<u8>, Error> {
         let mut edits = DocEdits::default();
-        let place = match after {
-            Some(row) => doc.insertion_after_row(Some(row), self.rows.len() as u32),
-            None => doc
-                .toc
-                .entries
-                .iter()
-                .position(|entry| entry.parent.is_none())
-                .map(|at| doc.at_before(at as u32))
-                .or_else(|| doc.at_end()),
-        };
-        if let Some((at, ws)) = place {
-            let base = relative_href(doc.name, file);
-            let mut used = HashSet::new();
+        let mut used = HashSet::new();
+        for (anchor, list) in groups {
+            let place = match anchor {
+                Some(row) => doc.insertion_after_row(Some(*row), self.rows.len() as u32),
+                None => doc
+                    .toc
+                    .entries
+                    .iter()
+                    .position(|entry| entry.parent.is_none())
+                    .map(|at| doc.at_before(at as u32))
+                    .or_else(|| doc.at_end()),
+            };
+            let Some((at, ws)) = place else {
+                continue;
+            };
             let mut text = String::new();
-            for row in rows {
-                let href = match &row.fragment {
-                    Some(fragment) => format!("{base}#{fragment}"),
-                    None => base.clone(),
-                };
-                text.push_str(&ws);
-                text.push_str(&doc.new_entry(
-                    &mut used,
-                    &xml_escape(&href),
-                    &xml_escape(&row.label),
-                ));
+            for &member in list {
+                let base = relative_href(doc.name, &files[member].0);
+                let rows = members[member]
+                    .toc
+                    .iter()
+                    .find(|(name, _)| name == doc.name.as_str())
+                    .map(|(_, rows)| rows.as_slice())
+                    .unwrap_or_default();
+                for row in rows {
+                    let href = match &row.fragment {
+                        Some(fragment) => format!("{base}#{fragment}"),
+                        None => base.clone(),
+                    };
+                    text.push_str(&ws);
+                    text.push_str(&doc.new_entry(
+                        &mut used,
+                        &xml_escape(&href),
+                        &xml_escape(&row.label),
+                    ));
+                }
             }
-            edits.insert(at, text);
+            if !text.is_empty() {
+                edits.insert(at, text);
+            }
         }
         finish_toc(doc.toc, edits, &self.limits)
     }

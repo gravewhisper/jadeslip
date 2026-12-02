@@ -1,5 +1,7 @@
 import { headingsCancel, headingsNext, headingsStart, loadToc } from './ipc.js';
-import { dropSpot, rowActions } from './chapters-model.js';
+import {
+  dropSpot, noSelection, rowActions, selectedRows, selectedText, selectionNews, selectionStep,
+} from './chapters-model.js';
 import {
   ROW_HEIGHT, buildToc, countText, queryOf, rowLabel, rowOfChapter, scrollToKeep, setHeading, visibleRows, windowOf,
 } from './toc-model.js';
@@ -16,6 +18,7 @@ const element = (id) => document.getElementById(id);
 function buildSlot(spacer) {
   const row = document.createElement('button');
   row.className = 'row';
+  row.setAttribute('role', 'option');
   const chevron = document.createElement('span');
   chevron.className = 'chev';
   chevron.setAttribute('aria-hidden', 'true');
@@ -50,6 +53,9 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
   let renaming = null;
   let drag = null;
   let swallowClick = false;
+  let selection = noSelection();
+  const selbar = element('selbar');
+  const live = element('toc-live');
   const actions = element('rail-actions');
   const renameInput = element('rail-rename');
   const dropLine = element('rail-drop');
@@ -81,7 +87,9 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
       slot.number.textContent = rowLabel(entry);
     }
     const isCurrent = shown[at] === currentEntry;
-    slot.row.className = `row${entry.isParent ? ' vol' : ''}${isCurrent ? ' cur' : ''}`;
+    const isPicked = selection.picked.has(shown[at]);
+    slot.row.className = `row${entry.isParent ? ' vol' : ''}${isCurrent ? ' cur' : ''}${isPicked ? ' sel' : ''}`;
+    slot.row.setAttribute('aria-selected', String(isPicked));
     if (isCurrent) slot.row.setAttribute('aria-current', 'true');
     else slot.row.removeAttribute('aria-current');
     if (entry.isParent) {
@@ -106,6 +114,63 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
       }
     });
     placeActions();
+  }
+
+  const pickedCount = () => selectedRows(toc, selection).length;
+
+  function paintSelection() {
+    const count = pickedCount();
+    selbar.hidden = count === 0;
+    element('sel-count').textContent = selectedText(count);
+    element('sel-delete').hidden = !managing;
+  }
+
+  function select(action) {
+    const before = pickedCount();
+    selection = selectionStep(selection, action, toc, shown);
+    const news = selectionNews(before, pickedCount());
+    if (news) live.textContent = news;
+    paintSelection();
+    renderWindow();
+  }
+
+  function forgetSelection() {
+    selection = noSelection();
+    paintSelection();
+  }
+
+  function focusedEntry() {
+    const row = document.activeElement?.closest?.('#toc-list .row');
+    return row ? Number(row.dataset.entry) : null;
+  }
+
+  function focusRow(target) {
+    const at = shown.indexOf(target);
+    if (at < 0) return;
+    const top = at * ROW_HEIGHT;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + ROW_HEIGHT > list.scrollTop + list.clientHeight) list.scrollTop = top + ROW_HEIGHT - list.clientHeight;
+    renderWindow();
+    slots.find((slot) => slot.entry === target && !slot.row.hidden)?.row.focus({ preventScroll: true });
+  }
+
+  function moveFocus(target, extend, from) {
+    if (extend) select({ type: 'range', entry: target, from });
+    else selection = selectionStep(selection, { type: 'anchor', entry: target }, toc, shown);
+    focusRow(target);
+  }
+
+  function stepRow(delta, extend) {
+    if (!toc || shown.length === 0) return;
+    const from = focusedEntry();
+    const at = from === null ? -1 : shown.indexOf(from);
+    const target = shown[at < 0 ? 0 : Math.max(0, Math.min(shown.length - 1, at + delta))];
+    moveFocus(target, extend, from ?? target);
+  }
+
+  function edgeRow(last) {
+    if (!toc || shown.length === 0) return;
+    moveFocus(shown[last ? shown.length - 1 : 0], false, null);
   }
 
   function refreshCurrent() {
@@ -230,6 +295,7 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
 
   function onRowPress(event) {
     if (!managing || query || event.button !== 0 || !toc) return;
+    if (event.ctrlKey || event.shiftKey || event.metaKey) return;
     const slot = event.target.closest('.row');
     if (!slot) return;
     const entry = Number(slot.dataset.entry);
@@ -263,6 +329,12 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
       toggle(at);
       return;
     }
+    if (event.ctrlKey || event.metaKey || event.shiftKey) {
+      select({ type: event.shiftKey ? 'range' : 'toggle', entry: at });
+      slot.focus({ preventScroll: true });
+      return;
+    }
+    selection = selectionStep(selection, { type: 'anchor', entry: at }, toc, shown);
     if (entry.ix === null) {
       if (entry.isParent) toggle(at);
       return;
@@ -327,6 +399,7 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
     }
     if (turn !== loadTurn) return;
     toc = buildToc(view);
+    forgetSelection();
     for (const slot of slots) slot.entry = -1;
     input.disabled = false;
     reshape();
@@ -338,6 +411,11 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
 
   input.addEventListener('input', () => setQuery(input.value));
   input.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown' && !event.isComposing && !event.shiftKey && !event.ctrlKey && toc && shown.length > 0) {
+      event.preventDefault();
+      moveFocus(shown.includes(currentEntry) && !query ? currentEntry : shown[0], false, null);
+      return;
+    }
     if (event.key !== 'Enter' || event.isComposing || !toc) return;
     const first = shown.map((at) => toc.entries[at]).find((entry) => entry.ix !== null);
     if (first) open(first);
@@ -354,6 +432,8 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
   element('rail-down').addEventListener('click', () => chapters.step(Number(actions.dataset.entry), 1));
   element('rail-rename-open').addEventListener('click', () => chapters.beginRename(Number(actions.dataset.entry)));
   element('rail-delete').addEventListener('click', () => chapters.remove(Number(actions.dataset.entry)));
+  element('sel-delete').addEventListener('click', () => chapters.removeMany(selectedRows(toc, selection)));
+  element('sel-clear').addEventListener('click', () => select({ type: 'clear' }));
   renameInput.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();
@@ -409,6 +489,7 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
       closed.clear();
       toc = null;
       shown = [];
+      forgetSelection();
       spacer.style.height = '0px';
       renderWindow();
     },
@@ -417,6 +498,7 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
       element('add-chapter').hidden = !on;
       if (!on && renaming !== null) endRename();
       if (!on && drag) endDrag(false);
+      paintSelection();
       placeActions();
     },
     isRenaming: (target) => target === renameInput,
@@ -425,6 +507,29 @@ export function createToc({ openEntry, afterFilterEsc, onLoaded, chapters }) {
     isDragging: () => Boolean(drag?.started),
     cancelDrag: () => endDrag(false),
     entryOfChapter: (ix) => (toc ? toc.index.chosen.get(ix) ?? null : null),
+    selectedRows: () => selectedRows(toc, selection),
+    selectedOrFocused() {
+      const picked = selectedRows(toc, selection);
+      const at = focusedEntry();
+      if (picked.length > 0 || at === null || !toc || !rowActions(toc, at).delete) return picked;
+      return [{ ix: toc.entries[at].ix, title: toc.entries[at].label }];
+    },
+    hasSelection: () => selection.picked.size > 0,
+    clearSelection: () => select({ type: 'clear' }),
+    stepRow,
+    edgeRow,
+    toggleFocused() {
+      const at = focusedEntry();
+      if (at !== null) select({ type: 'toggle', entry: at });
+    },
+    openFocused() {
+      const at = focusedEntry();
+      if (at === null || !toc) return;
+      const entry = toc.entries[at];
+      selection = selectionStep(selection, { type: 'anchor', entry: at }, toc, shown);
+      if (entry.ix !== null) open(entry);
+      else if (entry.isParent) toggle(at);
+    },
 
   };
 }

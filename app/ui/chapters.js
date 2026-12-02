@@ -1,5 +1,7 @@
 import { backupStatus, manageChapters, newBook } from './ipc.js';
-import { rowActions, rowRef, stepSpot } from './chapters-model.js';
+import {
+  deleteAsk, deletedGroups, deletedText, restoredText, rowActions, rowRef, stepSpot,
+} from './chapters-model.js';
 
 const element = (id) => document.getElementById(id);
 
@@ -11,6 +13,7 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
   const deletedOpen = element('deleted-open');
   const newBookError = element('newbook-error');
   let pendingDelete = null;
+  let askedFrom = null;
   let running = false;
 
   function runOp(op, finish) {
@@ -48,28 +51,46 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
     }
     deletedOpen.hidden = rows.length === 0;
     deletedOpen.textContent = `Deleted chapters (${rows.length.toLocaleString('en-US')})`;
-    deletedRows.replaceChildren(...rows.map((row) => {
-      const line = document.createElement('div');
-      line.className = 'deleted-row';
-      const title = document.createElement('span');
-      title.textContent = row.title;
-      const restore = document.createElement('button');
-      restore.className = 'btn line small';
-      restore.textContent = 'Restore';
-      restore.addEventListener('click', () => {
-        deletedScrim.hidden = true;
-        void restoreDeleted(row.id);
-      });
-      line.append(title, restore);
-      return line;
+    deletedRows.replaceChildren(...deletedGroups(rows).flatMap((group) => {
+      const together = group.rows.length > 1;
+      const lines = group.rows.map((row) => deletedLine(row.title, together, 'Restore', () => restoreDeleted(row.id)));
+      if (!together) return lines;
+      const count = group.rows.length.toLocaleString('en-US');
+      const head = deletedLine(`${count} chapters deleted together`, false, `Restore all ${count}`, () => restoreBatch(group.batch, group.rows.length));
+      head.className = 'deleted-batch';
+      return [head, ...lines];
     }));
     return rows;
+  }
+
+  function deletedLine(text, member, action, run) {
+    const line = document.createElement('div');
+    line.className = member ? 'deleted-row member' : 'deleted-row';
+    const title = document.createElement('span');
+    title.textContent = text;
+    const restore = document.createElement('button');
+    restore.className = 'btn line small';
+    restore.textContent = action;
+    restore.addEventListener('click', () => {
+      deletedScrim.hidden = true;
+      void run();
+    });
+    line.append(title, restore);
+    return line;
   }
 
   function restoreDeleted(id) {
     undoBar.hide();
     return runOp({ kind: 'undoDelete', deleted: id }, async (result) => {
-      showToast('Chapter restored.');
+      showToast(restoredText(1));
+      if (result.landing !== null) await landOn(result.landing, false);
+    });
+  }
+
+  function restoreBatch(batch, count) {
+    undoBar.hide();
+    return runOp({ kind: 'undoBatch', batch }, async (result) => {
+      showToast(restoredText(count));
       if (result.landing !== null) await landOn(result.landing, false);
     });
   }
@@ -81,11 +102,20 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
     });
   }
 
-  function askDelete(ix, title) {
-    pendingDelete = { ix, title };
-    element('chapter-dialog-title').textContent = `Delete "${title}"?`;
-    element('chapter-dialog-text').textContent = 'The chapter leaves the book and its table of contents. You can restore it from the backup.';
-    element('chapter-dialog-ok').textContent = 'Delete chapter';
+  function backFromAsk() {
+    const row = askedFrom;
+    askedFrom = null;
+    if (row?.isConnected && !row.hidden) row.focus({ preventScroll: true });
+    else refocus();
+  }
+
+  function askDelete(rows) {
+    pendingDelete = rows;
+    askedFrom = document.activeElement?.closest?.('#toc-list .row') ?? null;
+    const ask = deleteAsk(rows);
+    element('chapter-dialog-title').textContent = ask.title;
+    element('chapter-dialog-text').textContent = ask.text;
+    element('chapter-dialog-ok').textContent = ask.ok;
     confirmScrim.hidden = false;
     element('chapter-dialog-cancel').focus();
   }
@@ -93,12 +123,16 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
   function confirmDelete() {
     const asked = pendingDelete;
     pendingDelete = null;
+    askedFrom = null;
     confirmScrim.hidden = true;
     if (!asked) return;
-    const wasShown = shownIx() === asked.ix;
-    void runOp({ kind: 'delete', chapter: asked.ix }, async (result) => {
-      if (result.deleted !== null) undoBar.show(`Deleted "${asked.title}".`, () => void restoreDeleted(result.deleted));
-      else showToast('Chapter deleted. Reverting the whole book brings it back.');
+    const one = asked.length === 1;
+    const wasShown = asked.some((row) => row.ix === shownIx());
+    const op = one ? { kind: 'delete', chapter: asked[0].ix } : { kind: 'deleteMany', chapters: asked.map((row) => row.ix) };
+    void runOp(op, async (result) => {
+      const undo = () => void (one ? restoreDeleted(result.deleted) : restoreBatch(result.deleted, asked.length));
+      if (result.deleted !== null) undoBar.show(deletedText(asked), undo);
+      else showToast(one ? 'Chapter deleted. Reverting the whole book brings it back.' : 'Chapters deleted. Reverting the whole book brings them back.');
       if (wasShown && result.landing !== null) await landOn(result.landing, false);
       else await keepShown();
     });
@@ -158,7 +192,7 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
   element('chapter-dialog-cancel').addEventListener('click', () => {
     pendingDelete = null;
     confirmScrim.hidden = true;
-    refocus();
+    backFromAsk();
   });
   element('chapter-dialog-ok').addEventListener('click', confirmDelete);
   deletedOpen.addEventListener('click', async () => {
@@ -184,7 +218,7 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
       confirmScrim.hidden = true;
       deletedScrim.hidden = true;
       newBookScrim.hidden = true;
-      refocus();
+      backFromAsk();
     },
     async openDeleted() {
       const rows = await refreshDeleted();
@@ -200,12 +234,19 @@ export function createChapters({ undoBar, tocData, beginRename, requestWhole, re
       const shown = shownIx();
       if (shown === null) return;
       const at = toc?.index.chosen.get(shown);
-      askDelete(shown, at === undefined ? 'This chapter' : toc.entries[at].label);
+      askDelete([{ ix: shown, title: at === undefined ? 'This chapter' : toc.entries[at].label }]);
     },
     remove(at) {
       const toc = tocData();
       if (!toc || !rowActions(toc, at).delete) return;
-      askDelete(toc.entries[at].ix, toc.entries[at].label);
+      askDelete([{ ix: toc.entries[at].ix, title: toc.entries[at].label }]);
+    },
+    removeMany(rows) {
+      if (rows.length === 0) {
+        showToast('No chapters are selected. Ctrl-click or Shift-click rows in the contents, or use Space and Shift with the arrows.');
+        return;
+      }
+      askDelete(rows);
     },
     rename(at, title) {
       const toc = tocData();

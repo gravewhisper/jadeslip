@@ -178,7 +178,9 @@ fn kind_of(op: &ChapterOp) -> &'static str {
         ChapterOp::Rename { .. } => "rename",
         ChapterOp::Move { .. } => "move",
         ChapterOp::Delete { .. } => "delete",
+        ChapterOp::DeleteMany { .. } => "delete many",
         ChapterOp::UndoDelete { .. } => "undo",
+        ChapterOp::UndoBatch { .. } => "undo batch",
     }
 }
 
@@ -262,11 +264,46 @@ fn pick_row(reader: &Reader, rng: &mut Rng) -> RowRef {
     RowRef::Chapter(ChapterIx(rng.below(reader.rows().len()) as u32))
 }
 
+fn live_deleted(book: &Book) -> Vec<DeletedChapter> {
+    match book.backup_status().unwrap() {
+        BackupStatus::Valid { deleted, .. } => deleted,
+        _ => Vec::new(),
+    }
+}
+
+fn random_selection(reader: &Reader, rng: &mut Rng) -> Vec<ChapterIx> {
+    let rows = reader.rows().len();
+    let size = 1 + rng.below(rows.min(8));
+    let picked: Vec<u32> = if rng.below(2) == 0 {
+        let start = rng.below(rows + 1 - size);
+        (start..start + size).map(|at| at as u32).collect()
+    } else {
+        (0..size).map(|_| rng.below(rows) as u32).collect()
+    };
+    picked.into_iter().map(ChapterIx).collect()
+}
+
+fn random_undo(book: &Book, rng: &mut Rng, undo: &mut Vec<DeletedId>) -> Option<ChapterOp> {
+    let batch = undo.pop()?;
+    let members: Vec<DeletedId> = live_deleted(book)
+        .into_iter()
+        .filter(|chapter| chapter.batch == batch)
+        .map(|chapter| chapter.id)
+        .collect();
+    if members.len() < 2 || rng.below(2) == 0 {
+        return Some(ChapterOp::UndoBatch { batch });
+    }
+    undo.insert(rng.below(undo.len() + 1), batch);
+    Some(ChapterOp::UndoDelete {
+        deleted: members[rng.below(members.len())],
+    })
+}
+
 fn random_op(book: &Book, rng: &mut Rng, undo: &mut Vec<DeletedId>, serial: &mut u32) -> ChapterOp {
     let reader = book.read();
     let rows = reader.rows().len();
     *serial += 1;
-    match rng.below(10) {
+    match rng.below(12) {
         0 | 1 => ChapterOp::Add {
             after: (rng.below(5) != 0).then(|| ChapterIx(rng.below(rows) as u32)),
             title: format!("Added <{serial}> & \"quoted\""),
@@ -285,12 +322,12 @@ fn random_op(book: &Book, rng: &mut Rng, undo: &mut Vec<DeletedId>, serial: &mut
         8 => ChapterOp::Delete {
             chapter: ChapterIx(rng.below(rows) as u32),
         },
-        _ => match undo.pop() {
-            Some(deleted) => ChapterOp::UndoDelete { deleted },
-            None => ChapterOp::Delete {
-                chapter: ChapterIx(rng.below(rows) as u32),
-            },
+        9 => ChapterOp::DeleteMany {
+            chapters: random_selection(&reader, rng),
         },
+        _ => random_undo(book, rng, undo).unwrap_or_else(|| ChapterOp::DeleteMany {
+            chapters: random_selection(&reader, rng),
+        }),
     }
 }
 
@@ -319,6 +356,14 @@ fn run_sequence(source: &Path, label: &str, steps: u32, seed: u64) -> Tally {
         };
         let kind = kind_of(&op);
         let context = format!("{label} step {step} {kind}");
+        let restoring = match &op {
+            ChapterOp::UndoDelete { .. } => 1,
+            ChapterOp::UndoBatch { batch } => live_deleted(&book)
+                .iter()
+                .filter(|chapter| chapter.batch == *batch)
+                .count(),
+            _ => 0,
+        };
         let outcome = book.manage(op.clone(), None);
         let managed = match outcome {
             Ok(managed) => managed,
@@ -404,7 +449,13 @@ fn run_sequence(source: &Path, label: &str, steps: u32, seed: u64) -> Tally {
                 Some(old) => {
                     if !allowed.contains(name) && old != record {
                         assert!(
-                            matches!(op, ChapterOp::Delete { .. } | ChapterOp::UndoDelete { .. }),
+                            matches!(
+                                op,
+                                ChapterOp::Delete { .. }
+                                    | ChapterOp::DeleteMany { .. }
+                                    | ChapterOp::UndoDelete { .. }
+                                    | ChapterOp::UndoBatch { .. }
+                            ),
                             "{context}: an unrelated record changed"
                         );
                         let was = entry_bytes(&prior, name);
@@ -493,13 +544,37 @@ fn run_sequence(source: &Path, label: &str, steps: u32, seed: u64) -> Tally {
                 assert_eq!(order(&after), expected, "{context}: read order");
                 assert!(removed <= 1 && added == 0, "{context}: records");
             }
-            ChapterOp::UndoDelete { .. } => {
-                assert_eq!((added, removed), (1, 0), "{context}: records");
-                assert_eq!(
-                    order(&after).len(),
-                    prior_order.len() + 1,
+            ChapterOp::DeleteMany { chapters } => {
+                let gone: BTreeSet<usize> = chapters.iter().map(|ix| ix.0 as usize).collect();
+                let expected: Vec<_> = prior_order
+                    .iter()
+                    .enumerate()
+                    .filter(|(at, _)| !gone.contains(at))
+                    .map(|(_, row)| row.clone())
+                    .collect();
+                assert_eq!(order(&after), expected, "{context}: read order");
+                assert!(removed <= gone.len() && added == 0, "{context}: records");
+            }
+            ChapterOp::UndoDelete { .. } | ChapterOp::UndoBatch { .. } => {
+                assert_eq!((added, removed), (restoring, 0), "{context}: records");
+                let now = order(&after);
+                assert!(
+                    now.len() >= prior_order.len() + restoring,
                     "{context}: rows"
                 );
+                let back: BTreeSet<Option<String>> = new_records
+                    .keys()
+                    .filter(|name| !old_records.contains_key(*name))
+                    .map(|name| Some(name.as_str().to_owned()))
+                    .collect();
+                let kept: Vec<_> = now
+                    .iter()
+                    .filter(|row| !back.contains(*row))
+                    .cloned()
+                    .collect();
+                if now.len() == prior_order.len() + restoring {
+                    assert_eq!(kept, prior_order, "{context}: other rows moved");
+                }
             }
         }
     }
@@ -2015,6 +2090,25 @@ fn a_whole_book_revert_clears_the_restore_list() {
         1,
         "a stale record file stayed"
     );
+    let added = book
+        .manage(
+            ChapterOp::Add {
+                after: None,
+                title: "Later".to_owned(),
+            },
+            None,
+        )
+        .unwrap()
+        .landing
+        .unwrap();
+    book.manage(ChapterOp::Delete { chapter: added }, None)
+        .unwrap();
+    book.revert(RevertTarget::WholeBook).unwrap();
+    let listed = match book.backup_status().unwrap() {
+        BackupStatus::Valid { deleted, .. } => deleted.len(),
+        _ => panic!("no backup"),
+    };
+    assert_eq!(listed, 0, "a chapter the revert took away is still listed");
 }
 
 #[test]
@@ -2940,3 +3034,5 @@ fn a_wrong_ncx_depth_is_left_as_the_book_had_it() {
         .unwrap();
     assert_eq!(ncx_depth(&path), "0");
 }
+
+mod batch;

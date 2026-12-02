@@ -22,7 +22,7 @@ pub(crate) struct LinkWindow {
 }
 
 impl LinkWindow {
-    fn between(name: &EntryName, old: &[u8], new: &[u8]) -> LinkWindow {
+    pub(crate) fn between(name: &EntryName, old: &[u8], new: &[u8]) -> LinkWindow {
         let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         let tail = old[head..]
             .iter()
