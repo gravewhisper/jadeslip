@@ -23,7 +23,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border
 button:disabled{cursor:default;opacity:.45}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 .icon{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
-.toolbar .icon,.mini .icon,.seg .icon{width:16px;height:16px}
+.toolbar .icon,.mini .icon,.seg .icon,.addauthor .icon,.search .icon,.ssrun>.icon{width:16px;height:16px}
+.toolbar .icon use,.mini .icon use,.seg .icon use,.addauthor .icon use,.search .icon use,.ssrun>.icon use{transform:translate(.5px,.5px)}
 button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .top{height:60px;flex:none;display:flex;align-items:center;gap:var(--s2);padding:0 var(--s4);background:var(--panel)}
 .crumb{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -265,7 +266,6 @@ select.field{-webkit-appearance:none;appearance:none;padding:0 28px 0 10px;color
 .authorrow{display:flex;align-items:center;gap:var(--s1)}
 .formrows .authorrow .field{flex:1;min-width:0;margin-bottom:0}
 .addauthor{align-self:flex-start}
-.addauthor .icon{width:16px;height:16px}
 @media (max-width:620px){.detailsform{grid-template-columns:minmax(0,1fr)}}
 .view{flex:1;min-height:0;display:flex;flex-direction:column}
 .brand{display:inline-flex;align-items:center;gap:var(--s2);font-weight:600;letter-spacing:-.01em;padding:var(--s2)}
@@ -286,7 +286,7 @@ select.field{-webkit-appearance:none;appearance:none;padding:0 28px 0 10px;color
 .a4{background-image:radial-gradient(rgba(255,255,255,.17) 3px,transparent 4px);background-size:22px 22px}
 .a5{background-image:repeating-linear-gradient(0deg,transparent 0 11px,rgba(255,255,255,.1) 11px 13px)}
 .search{position:relative;display:flex;align-items:center;width:360px;max-width:38%;margin-left:var(--s4)}
-.search .icon{position:absolute;left:10px;width:16px;height:16px;color:var(--muted)}
+.search .icon{position:absolute;left:10px;color:var(--muted)}
 .search .field{padding-left:34px}
 .sechead{display:flex;align-items:center;gap:var(--s3);margin-bottom:var(--s4);min-height:var(--h-compact)}
 .sectitle{margin:0;font-size:var(--fs-dialog);font-weight:600}
@@ -470,7 +470,7 @@ kbd{font-family:inherit;padding:1px 6px;border-radius:4px;background:var(--raise
 .app.focus .panel .paneltabs{display:none}
 .app.find-bar .railhead:has(#search-memory:not([hidden])) .barhints:not(.listhints),.app.find-bar .railhead:not(:has(#search-memory:not([hidden]))) .listhints{display:none}
 .railhead{position:relative}
-.ssrun>.icon{display:none;width:16px;height:16px;color:var(--faint)}
+.ssrun>.icon{display:none;color:var(--faint)}
 .ssrow.on .ssrun>.icon{color:var(--accent)}
 .app.find-bar .ssrun{flex-direction:row;align-items:center;gap:var(--s3);min-height:44px}
 .app.find-bar .ssrun>.icon{display:block}
