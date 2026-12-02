@@ -84,7 +84,8 @@ def codec_of(encoding):
 
 def decode(raw, encoding):
     if codec_of(encoding):
-        return raw.decode(codec_of(encoding), errors="replace")
+        errors = "replace" if encoding == "utf-8-stray-byte" else "strict"
+        return raw.decode(codec_of(encoding), errors=errors)
     return raw.decode("utf-8", errors="surrogateescape")
 
 
