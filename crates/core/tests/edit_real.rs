@@ -360,6 +360,41 @@ fn typo_sweep(source: &Path, label: &str, per_book: usize) -> TypoTally {
 }
 
 #[test]
+fn saving_a_damaged_chapter_writes_its_bracketed_system_text_escaped() {
+    let dir = scratch("bracketed");
+    let (book, _) = placed(&common::fixture("malformed-markup"), &dir);
+    let ix = ChapterIx(common::defect_chapter("malformed-markup", "bracketed-text"));
+    let rendered = book.read().render(ix).unwrap();
+    let xml = block_xml_of(&rendered.xhtml).unwrap();
+    let block = xml
+        .iter()
+        .position(|block| block.contains("Level Up!"))
+        .expect("a block shows <Level Up!>");
+    let edits = BlockEdits {
+        base: rendered.rev,
+        changes: vec![BlockChange::Replace {
+            of: BlockIx(block as u32),
+            xml: xml[block].replace("3 points", "4 points"),
+        }],
+    };
+    book.save_chapter(ix, &edits).unwrap();
+    let raw = raw_chapter(&book.read(), ix).unwrap();
+    assert!(parses(&raw));
+    let raw = String::from_utf8(raw).unwrap();
+    for escaped in [
+        "[System] &lt;Level Up!&gt; You gained 4 points.",
+        "&lt;Skill: Fireball Lv.2&gt; acquired.",
+        "&lt;I won!&gt;",
+        "<i>hold</i>",
+    ] {
+        assert!(raw.contains(escaped), "{escaped:?} is missing");
+    }
+    let text = book.read().visible_text(ix).unwrap();
+    assert!(text.as_str().contains("<Skill: Fireball Lv.2> acquired."));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 #[ignore = "real books: cargo test --release -p jadeslip-core --test edit_real typo_commit -- --ignored --nocapture"]
 fn typo_commit_changes_only_those_bytes_and_only_that_record() {
     let (mut wrong, mut bad) = (0, 0);

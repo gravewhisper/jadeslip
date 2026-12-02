@@ -37,6 +37,17 @@ pub fn truth(book: &str) -> Value {
         .expect("truth parses")
 }
 
+pub fn defect_chapter(book: &str, defect: &str) -> u32 {
+    let truth = truth(book);
+    let row = truth["spine"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["defect"] == defect)
+        .expect("the book has a chapter with that defect");
+    row["ix"].as_u64().unwrap() as u32
+}
+
 pub fn books() -> Vec<&'static str> {
     CATALOG.iter().map(|def| def.name).collect()
 }

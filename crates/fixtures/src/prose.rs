@@ -53,6 +53,7 @@ pub enum Defect {
     StrayClose,
     ImpliedClose,
     UnquotedAttr,
+    BracketedText,
 }
 
 impl Defect {
@@ -64,6 +65,7 @@ impl Defect {
             Defect::StrayClose => "stray-close",
             Defect::ImpliedClose => "implied-close",
             Defect::UnquotedAttr => "unquoted-attribute",
+            Defect::BracketedText => "bracketed-text",
         }
     }
 
@@ -93,6 +95,12 @@ impl Defect {
                     "<span class=k id=a1>zephyrquill</span>",
                 ),
                 (None, "<a href=#n>hold</a>"),
+            ],
+            Defect::BracketedText => &[
+                (None, "[System] <Level Up!> You gained 3 points."),
+                (None, "<Skill: Fireball Lv.2> acquired."),
+                (None, "<I won!>"),
+                (None, "<i>hold</i>"),
             ],
         }
     }

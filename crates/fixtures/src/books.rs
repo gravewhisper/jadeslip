@@ -374,6 +374,7 @@ pub fn malformed_markup(zip: &mut ZipWriter) -> io::Result<Truth> {
         Some(Defect::StrayClose),
         Some(Defect::ImpliedClose),
         Some(Defect::UnquotedAttr),
+        Some(Defect::BracketedText),
     ];
     let total = defects.len() as u32;
     for (ix, defect) in defects.into_iter().enumerate() {

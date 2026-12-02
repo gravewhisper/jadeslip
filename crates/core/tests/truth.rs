@@ -1,6 +1,6 @@
 mod common;
 
-use common::{books, fixture, truth};
+use common::{books, defect_chapter, fixture, truth};
 use serde_json::Value;
 use jadeslip_core::{ChapterIx, ChapterRow, DEFAULT_LIMITS, Error, Extracted, Reader};
 use std::fs::File;
@@ -361,6 +361,28 @@ fn malformed_rows_keep_their_index_and_only_the_broken_row_fails() {
         assert!(reader.visible_text(rows[broken].ix).is_err(), "{book}");
         assert!(reader.visible_text(rows[broken + 1].ix).is_ok(), "{book}");
     }
+}
+
+#[test]
+fn bracketed_system_text_in_a_damaged_chapter_reads_as_text_beside_real_tags() {
+    let reader = open("malformed-markup").unwrap();
+    let chapter = ChapterIx(defect_chapter("malformed-markup", "bracketed-text"));
+    let text = reader.visible_text(chapter).unwrap();
+    for shown in [
+        "[System] <Level Up!> You gained 3 points.",
+        "<Skill: Fireball Lv.2> acquired.",
+        "<I won!>",
+    ] {
+        assert!(text.as_str().contains(shown), "{shown:?} is missing");
+    }
+    assert!(!text.as_str().contains("<i>"));
+    let rendered = reader.render(chapter).unwrap();
+    assert!(
+        rendered
+            .xhtml
+            .contains("[System] &lt;Level Up!&gt; You gained 3 points.")
+    );
+    assert!(rendered.xhtml.contains("<i>hold</i>"));
 }
 
 #[test]
