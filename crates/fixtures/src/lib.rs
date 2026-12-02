@@ -62,6 +62,7 @@ pub const CATALOG: &[BookDef] = &[
     plain("large-h1-div-br", books::large_h1_div_br),
     plain("gbk-xml-decl", books::gbk_xml),
     plain("gbk-meta-charset", books::gbk_meta),
+    plain("encoding-mislabeled", books::encoding_mislabeled),
     plain("malformed-markup", books::malformed_markup),
     plain(
         "malformed-missing-chapter",

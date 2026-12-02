@@ -285,6 +285,74 @@ fn gbk_books_decode_their_han_headings_and_trail_byte_terms() {
 }
 
 #[test]
+fn chapters_whose_bytes_break_their_declared_or_default_encoding_read_in_their_real_one() {
+    let reader = open("encoding-mislabeled").unwrap();
+    let chapters = [
+        (
+            "\u{201C}Dawn\u{201D} at the Caf\u{E9}",
+            "Tom met \u{201C}her\u{201D} at dawn \u{2014} na\u{EF}ve as ever.",
+        ),
+        ("第一章 你好世界", "他走进房间，看见桌子上放着一封信。"),
+        (
+            "第二章 こんにちは",
+            "今日はいい天気ですね。散歩に行きましょう。",
+        ),
+        ("第三章 今天天氣很好", "我們去公園散步吧。"),
+        (
+            "Caf\u{E9} r\u{E9}sum\u{E9}, na\u{EF}ve",
+            "She said \u{201C}yes\u{201D} \u{2014} then \u{FFFD}left.",
+        ),
+    ];
+    for (ix, (heading, line)) in chapters.into_iter().enumerate() {
+        let chapter = ChapterIx(ix as u32);
+        let text = reader.visible_text(chapter).unwrap();
+        assert!(text.as_str().contains(heading), "{ix}: {}", text.as_str());
+        assert!(text.as_str().contains(line), "{ix}: {}", text.as_str());
+        assert_eq!(
+            reader.render(chapter).unwrap().title.as_deref(),
+            Some(heading),
+            "{ix}"
+        );
+    }
+}
+
+#[test]
+fn a_package_in_gbk_without_a_declaration_reads_its_title_author_and_contents() {
+    use jadeslip_fixtures::zip::{DEFLATE, STORED, ZipWriter};
+    let gbk = |text: &str| encoding_rs::GBK.encode(text).0.into_owned();
+    let opf = gbk(
+        "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"2.0\" unique-identifier=\"uid\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier id=\"uid\">gbk-package</dc:identifier><dc:title>山河故人</dc:title><dc:creator>贾樟柯</dc:creator><dc:language>zh</dc:language></metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/><item id=\"c0\" href=\"c0.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine toc=\"ncx\"><itemref idref=\"c0\"/></spine></package>",
+    );
+    let ncx = gbk(
+        "<ncx xmlns=\"http://www.daisy.org/z3986/2005/ncx/\" version=\"2005-1\"><head><meta name=\"dtb:uid\" content=\"gbk-package\"/></head><docTitle><text>山河故人</text></docTitle><navMap><navPoint id=\"p1\" playOrder=\"1\"><navLabel><text>第一章 你好世界</text></navLabel><content src=\"c0.xhtml\"/></navPoint></navMap></ncx>",
+    );
+    let chapter = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>word</p></body></html>";
+    let container = "<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
+    let path = jadeslip_fixtures::scratch::scratch("gbk-package").join("book.epub");
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    zip.add(b"mimetype", b"application/epub+zip", STORED)
+        .unwrap();
+    zip.add(b"META-INF/container.xml", container.as_bytes(), DEFLATE)
+        .unwrap();
+    zip.add(b"content.opf", &opf, DEFLATE).unwrap();
+    zip.add(b"toc.ncx", &ncx, DEFLATE).unwrap();
+    zip.add(b"c0.xhtml", chapter.as_bytes(), DEFLATE).unwrap();
+    zip.finish().unwrap();
+
+    let reader = Reader::open(File::open(&path).unwrap(), DEFAULT_LIMITS).unwrap();
+    assert_eq!(reader.summary().title, "山河故人");
+    assert_eq!(reader.summary().authors, ["贾樟柯"]);
+    let labels: Vec<&str> = reader
+        .toc()
+        .unwrap()
+        .entries
+        .iter()
+        .map(|entry| entry.label.as_str())
+        .collect();
+    assert_eq!(labels, ["第一章 你好世界"]);
+}
+
+#[test]
 fn malformed_rows_keep_their_index_and_only_the_broken_row_fails() {
     for (book, broken) in [("malformed-missing-chapter", 2), ("malformed-spine-ref", 2)] {
         let reader = open(book).unwrap();

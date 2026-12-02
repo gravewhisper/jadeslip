@@ -716,6 +716,59 @@ fn a_save_through_commit_changes_only_the_typo_and_a_no_op_touches_nothing() {
 }
 
 #[test]
+fn a_chapter_read_in_a_detected_encoding_saves_as_utf8_with_every_character_kept() {
+    let headings = [
+        "\u{201C}Dawn\u{201D} at the Caf\u{E9}",
+        "第一章 你好世界",
+        "第二章 こんにちは",
+        "第三章 今天天氣很好",
+    ];
+    for (ix, heading) in headings.into_iter().enumerate() {
+        let scratch = Scratch::new();
+        let book = scratch.book("encoding-mislabeled");
+        let chapter = ChapterIx(ix as u32);
+        let rendered = book.read().render(chapter).unwrap();
+        let shown = block_xml_of(&rendered.xhtml).unwrap();
+        let last = shown.len() - 1;
+        let saved = book
+            .save_chapter(
+                chapter,
+                &BlockEdits {
+                    base: rendered.rev,
+                    changes: vec![replace(
+                        last as u32,
+                        shown[last].replace("Filler line.", "Filler line. Added."),
+                    )],
+                },
+            )
+            .unwrap();
+        assert!(matches!(saved.outcome, SaveOutcome::Written(_)), "{ix}");
+        assert!(
+            saved
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("UTF-8")),
+            "{ix}: {:?}",
+            saved.warnings
+        );
+        let raw = raw_of(&book.read(), chapter);
+        let written = std::str::from_utf8(&raw).expect("the save is UTF-8");
+        assert!(!written.contains('\u{FFFD}'), "{ix}: {written}");
+        assert!(written.contains(heading), "{ix}: {written}");
+        let lowered = written.to_ascii_lowercase();
+        for declared in ["encoding=\"", "charset=\""] {
+            for (at, _) in lowered.match_indices(declared) {
+                let value = &lowered[at + declared.len()..];
+                assert!(value.starts_with("utf-8\""), "{ix}: {written}");
+            }
+        }
+        let text = book.read().visible_text(chapter).unwrap();
+        assert!(text.as_str().contains(heading), "{ix}");
+        assert!(text.as_str().contains("Filler line. Added."), "{ix}");
+    }
+}
+
+#[test]
 fn a_later_launch_finds_the_backup_from_before_the_first_edit() {
     let scratch = Scratch::new();
     drop(scratch.book("large-h1-p"));

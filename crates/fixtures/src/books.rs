@@ -220,6 +220,85 @@ pub fn gbk_meta(zip: &mut ZipWriter) -> io::Result<Truth> {
     )
 }
 
+const MISLABELED: &[(&str, &str, &str, &str)] = &[
+    (
+        "windows-1252-declared-utf-8",
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "\u{201C}Dawn\u{201D} at the Caf\u{E9}",
+        "Tom met \u{201C}her\u{201D} at dawn \u{2014} na\u{EF}ve as ever.",
+    ),
+    (
+        "gbk-undeclared",
+        "",
+        "第一章 你好世界",
+        "他走进房间，看见桌子上放着一封信。",
+    ),
+    (
+        "shift_jis-undeclared",
+        "",
+        "第二章 こんにちは",
+        "今日はいい天気ですね。散歩に行きましょう。",
+    ),
+    (
+        "big5-meta-utf-8",
+        "<meta charset=\"utf-8\"/>",
+        "第三章 今天天氣很好",
+        "我們去公園散步吧。",
+    ),
+    (
+        "utf-8-stray-byte",
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n",
+        "Caf\u{E9} r\u{E9}sum\u{E9}, na\u{EF}ve",
+        "She said \u{201C}yes\u{201D} \u{2014} then \u{FFFD}left.",
+    ),
+];
+
+fn mislabeled_bytes(label: &str, declaration: &str, title: &str, body: &str) -> Vec<u8> {
+    let (prolog, meta) = if declaration.starts_with("<?xml") {
+        (declaration, "")
+    } else {
+        ("", declaration)
+    };
+    let text = format!(
+        "{prolog}<html xmlns=\"http://www.w3.org/1999/xhtml\"><head>{meta}<title>{title}</title></head>\n<body>\n<h1>{title}</h1>\n<p>{body}</p>\n<p>Filler line.</p>\n</body></html>\n"
+    );
+    let codec = match label.split('-').next() {
+        Some("windows") => encoding_rs::WINDOWS_1252,
+        Some("gbk") => encoding_rs::GBK,
+        Some("shift_jis") => encoding_rs::SHIFT_JIS,
+        Some("big5") => encoding_rs::BIG5,
+        _ => encoding_rs::UTF_8,
+    };
+    let mut bytes = codec.encode(&text).0.into_owned();
+    if let Some(at) = bytes
+        .windows(3)
+        .position(|window| window == "\u{FFFD}".as_bytes())
+    {
+        bytes.splice(at..at + 3, [0x93]);
+    }
+    bytes
+}
+
+pub fn encoding_mislabeled(zip: &mut ZipWriter) -> io::Result<Truth> {
+    let name = "encoding-mislabeled";
+    let mut package = Package::new(name, "Mislabeled Encodings");
+    package.items.push(Item::nav(false));
+    for (ordinal, (label, declaration, title, body)) in MISLABELED.iter().enumerate() {
+        let href = format!("Text/c{ordinal:02}.xhtml");
+        package.toc.push(TocNode::link(*title, href.clone()));
+        let mut item = Item::page(
+            &format!("c{ordinal:02}"),
+            &href,
+            Kind::Text,
+            Some(*title),
+            mislabeled_bytes(label, declaration, title, body),
+        );
+        item.encoding = label;
+        package.items.push(item);
+    }
+    written(package, "encoding", false, false, zip)
+}
+
 fn small_chapters(package: &mut Package, name: &'static str, total: u32) {
     for ordinal in 0..total {
         let title = chapter_title(name, ordinal);

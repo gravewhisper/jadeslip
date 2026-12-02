@@ -69,15 +69,28 @@ class Visible(HTMLParser):
         return "".join(self.parts)
 
 
+CODECS = {
+    "gbk": "gb18030",
+    "windows-1252": "cp1252",
+    "shift_jis": "shift_jis",
+    "big5": "big5",
+    "utf-8-stray-byte": "utf-8",
+}
+
+
+def codec_of(encoding):
+    return next((codec for prefix, codec in CODECS.items() if encoding.startswith(prefix)), None)
+
+
 def decode(raw, encoding):
-    if encoding.startswith("gbk"):
-        return raw.decode("gb18030")
+    if codec_of(encoding):
+        return raw.decode(codec_of(encoding), errors="replace")
     return raw.decode("utf-8", errors="surrogateescape")
 
 
 def is_well_formed(raw, encoding):
-    parser = xml.parsers.expat.ParserCreate("utf-8" if encoding.startswith("gbk") else None)
-    data = raw.decode("gb18030").encode("utf-8") if encoding.startswith("gbk") else raw
+    parser = xml.parsers.expat.ParserCreate("utf-8" if codec_of(encoding) else None)
+    data = decode(raw, encoding).encode("utf-8") if codec_of(encoding) else raw
     try:
         parser.Parse(data, True)
         return True
