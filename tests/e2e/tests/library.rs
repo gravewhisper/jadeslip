@@ -671,6 +671,10 @@ fn an_own_book_continues_writing_and_reads_it() {
     wait_mode(&mut app, "edit");
     app.type_text("Words I wrote. ");
     click_id(&mut app, "add-chapter");
+    wait_until(&mut app, "the ask to save first", |app| {
+        view(app)["dialog"] == json!(true)
+    });
+    click_id(&mut app, "dialog-save");
     wait_until(&mut app, "the second chapter", |app| {
         view(app)["where"]
             .as_str()

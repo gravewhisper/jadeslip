@@ -353,6 +353,27 @@ fn eval(app: &AppHandle, script: &str, timeout_ms: u64) -> String {
         .unwrap_or_else(|_| json!({"ok": false, "err": "timeout"}).to_string())
 }
 
+fn delivered(
+    app: &AppHandle,
+    event: &str,
+    count: u32,
+    work: impl FnOnce(&webkit2gtk::WebView) + Send + 'static,
+) -> String {
+    let id = NEXT_EVAL.fetch_add(1, Ordering::SeqCst);
+    let (sender, seen) = mpsc::channel();
+    if let Some(mut pending) = PENDING.get().and_then(|pending| pending.lock().ok()) {
+        pending.insert(id, sender);
+    }
+    let watch = format!(
+        "(()=>{{let left={count};const seen=()=>{{if(--left>0)return;removeEventListener('{event}',seen,true);window.__TAURI_INTERNALS__.invoke('ctl_reply',{{id:{id},v:'seen'}})}};addEventListener('{event}',seen,true);return true}})()"
+    );
+    let armed = serde_json::from_str::<Value>(&eval(app, &watch, 10_000))
+        .is_ok_and(|reply| reply["ok"] == json!(true));
+    on_webview(app, work);
+    let seen = armed && seen.recv_timeout(Duration::from_secs(10)).is_ok();
+    json!({"ok": true, "seen": seen}).to_string()
+}
+
 fn snapshot_ink(app: &AppHandle, png: Option<String>) -> String {
     let Some(window) = app.get_webview_window("main") else {
         return json!({"ok": false, "err": "no window"}).to_string();
@@ -436,7 +457,7 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                 command["y"].as_f64().unwrap_or(0.0),
             );
             let held = command["state"].as_u64().unwrap_or(0) as u32;
-            on_webview(app, move |view| {
+            delivered(app, "mouseup", 1, move |view| {
                 synth::motion(view, x, y);
                 synth::button(view, x, y, gdk_sys::GDK_BUTTON_PRESS, held);
                 synth::button(
@@ -446,15 +467,14 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                     gdk_sys::GDK_BUTTON_RELEASE,
                     gdk_sys::GDK_BUTTON1_MASK | held,
                 );
-            });
-            json!({"ok": true}).to_string()
+            })
         }
         "right_click" => {
             let (x, y) = (
                 command["x"].as_f64().unwrap_or(0.0),
                 command["y"].as_f64().unwrap_or(0.0),
             );
-            on_webview(app, move |view| {
+            delivered(app, "mouseup", 1, move |view| {
                 synth::motion(view, x, y);
                 synth::numbered_button(view, x, y, gdk_sys::GDK_BUTTON_PRESS, 0, 3);
                 synth::numbered_button(
@@ -465,8 +485,7 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                     gdk_sys::GDK_BUTTON3_MASK,
                     3,
                 );
-            });
-            json!({"ok": true}).to_string()
+            })
         }
         "wheel" => {
             let (x, y) = (
@@ -495,18 +514,17 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                 command["x"].as_f64().unwrap_or(0.0),
                 command["y"].as_f64().unwrap_or(0.0),
             );
-            on_webview(app, move |view| {
+            delivered(app, "mousedown", 1, move |view| {
                 synth::motion(view, x, y);
                 synth::button(view, x, y, gdk_sys::GDK_BUTTON_PRESS, 0);
-            });
-            json!({"ok": true}).to_string()
+            })
         }
         "release" => {
             let (x, y) = (
                 command["x"].as_f64().unwrap_or(0.0),
                 command["y"].as_f64().unwrap_or(0.0),
             );
-            on_webview(app, move |view| {
+            delivered(app, "mouseup", 1, move |view| {
                 synth::button(
                     view,
                     x,
@@ -514,19 +532,17 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                     gdk_sys::GDK_BUTTON_RELEASE,
                     gdk_sys::GDK_BUTTON1_MASK,
                 );
-            });
-            json!({"ok": true}).to_string()
+            })
         }
         "key" => {
             let keyval = command["keyval"].as_u64().unwrap_or(0) as u32;
             let state = command["state"].as_u64().unwrap_or(0) as u32;
-            on_webview(app, move |view| {
+            delivered(app, "keyup", 1, move |view| {
                 use gtk::prelude::WidgetExt;
                 view.grab_focus();
                 synth::key(view, keyval, state, true);
                 synth::key(view, keyval, state, false);
-            });
-            json!({"ok": true}).to_string()
+            })
         }
         "double_click" => {
             let (x, y) = (
@@ -534,7 +550,7 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                 command["y"].as_f64().unwrap_or(0.0),
             );
             let gtk_sequence = command["gtk_sequence"].as_bool().unwrap_or(false);
-            on_webview(app, move |view| {
+            delivered(app, "mouseup", 2, move |view| {
                 synth::motion(view, x, y);
                 let gtk_order = [
                     gdk_sys::GDK_BUTTON_PRESS,
@@ -559,8 +575,7 @@ fn handle(app: &AppHandle, command: &Value) -> String {
                     };
                     synth::button(view, x, y, kind, state);
                 }
-            });
-            json!({"ok": true}).to_string()
+            })
         }
         "fail_save" => {
             if let Ok(mut slot) = INJECTED_FAILURE.lock() {
