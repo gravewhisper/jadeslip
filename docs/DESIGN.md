@@ -41,6 +41,7 @@ The chapter's source XHTML is the truth. An edit splices token-trimmed changes i
 - Esc in Edit saves without asking and returns to Read. The backup and Revert cover mistakes. A close or chapter change with unsaved edits still asks.
 - A malformed chapter stays editable. Its first real save repairs it, with a warning.
 - A chapter whose bytes fail the encoding it declares, or UTF-8 when it declares none, on at least half of its non-ASCII characters, is read in the encoding chardetng finds. Its first real save writes it as UTF-8 with any declaration changed to say so, with a warning, so the saved file never names an encoding it is not in.
+- In a chapter that needs repair, a `<…>` whose name is not an HTML, SVG, MathML or EPUB element, or that has no `=` and holds a word that cannot be an attribute name, is text, so web-novel system lines like `<Level Up!>` and `<Skill: Fireball>` show, search, and save as `&lt;Level Up!&gt;`. Browsers drop them, but keeping the reader's words matters more. Well-formed chapters and package files keep their tags as written.
 - The original backup a book's Revert uses is never removed automatically. Preferences > Storage has Delete original backup per book, which asks first, names the size, and says that Revert and restoring chapters deleted since then end with it.
 - Two files with the same fingerprint are one book. The shelf holds one copy of it, and both files share its place, notes and backups.
 - Search and fix everywhere skip the nav document.

@@ -1516,16 +1516,7 @@ const ATTACK_TABLE: &[(&str, Proof)] = &[
     ("soup_script_slash", gone(&["<script", "pwned"])),
     ("soup_script_unclosed", gone(&["<script", "pwned"])),
     ("soup_nul_in_tag", as_text(&["pwned"])),
-    (
-        "soup_nested_script",
-        Proof {
-            gone: &["<script", "<scr<"],
-            text_only: &["pwned"],
-            kept: &[],
-            link: None,
-            inert_because: "the broken tag is unknown, so it vanishes and its content is shown as text",
-        },
-    ),
+    ("soup_nested_script", gone(&["<script", "<scr<", "pwned"])),
     (
         "soup_attr_breakout",
         gone_kept(&["onmouseover", "pwned"], &["title=\"a\"", "go"]),

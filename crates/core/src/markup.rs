@@ -100,6 +100,183 @@ pub(crate) fn class_of(local_name: &str) -> ElementClass {
     }
 }
 
+const UNCLASSED_ELEMENTS: &[&str] = &[
+    "altglyph",
+    "altglyphdef",
+    "altglyphitem",
+    "animate",
+    "animatecolor",
+    "animatemotion",
+    "animatetransform",
+    "annotation",
+    "annotation-xml",
+    "basefont",
+    "bgsound",
+    "blink",
+    "case",
+    "circle",
+    "clippath",
+    "color-profile",
+    "content",
+    "cursor",
+    "default",
+    "defs",
+    "desc",
+    "discard",
+    "element",
+    "ellipse",
+    "feblend",
+    "fecolormatrix",
+    "fecomponenttransfer",
+    "fecomposite",
+    "feconvolvematrix",
+    "fediffuselighting",
+    "fedisplacementmap",
+    "fedistantlight",
+    "fedropshadow",
+    "feflood",
+    "fefunca",
+    "fefuncb",
+    "fefuncg",
+    "fefuncr",
+    "fegaussianblur",
+    "feimage",
+    "femerge",
+    "femergenode",
+    "femorphology",
+    "fencedframe",
+    "feoffset",
+    "fepointlight",
+    "fespecularlighting",
+    "fespotlight",
+    "fetile",
+    "feturbulence",
+    "filter",
+    "font-face",
+    "font-face-format",
+    "font-face-name",
+    "font-face-src",
+    "font-face-uri",
+    "foreignobject",
+    "g",
+    "glyph",
+    "glyphref",
+    "hatch",
+    "hatchpath",
+    "hkern",
+    "ilayer",
+    "isindex",
+    "keygen",
+    "layer",
+    "line",
+    "lineargradient",
+    "listing",
+    "maction",
+    "maligngroup",
+    "malignmark",
+    "marker",
+    "mask",
+    "menclose",
+    "menuitem",
+    "merror",
+    "mesh",
+    "meshgradient",
+    "meshpatch",
+    "meshrow",
+    "metadata",
+    "meter",
+    "mfenced",
+    "mfrac",
+    "mglyph",
+    "mi",
+    "missing-glyph",
+    "mlabeledtr",
+    "mlongdiv",
+    "mmultiscripts",
+    "mn",
+    "mo",
+    "mover",
+    "mpadded",
+    "mpath",
+    "mphantom",
+    "mprescripts",
+    "mroot",
+    "mrow",
+    "ms",
+    "mscarries",
+    "mscarry",
+    "msgroup",
+    "msline",
+    "mspace",
+    "msqrt",
+    "msrow",
+    "mstack",
+    "mstyle",
+    "msub",
+    "msubsup",
+    "msup",
+    "mtable",
+    "mtd",
+    "mtext",
+    "mtr",
+    "multicol",
+    "munder",
+    "munderover",
+    "nextid",
+    "noembed",
+    "none",
+    "output",
+    "path",
+    "pattern",
+    "plaintext",
+    "polygon",
+    "polyline",
+    "portal",
+    "progress",
+    "radialgradient",
+    "rect",
+    "search",
+    "selectedcontent",
+    "semantics",
+    "set",
+    "shadow",
+    "slot",
+    "solidcolor",
+    "spacer",
+    "stop",
+    "switch",
+    "symbol",
+    "text",
+    "textpath",
+    "tref",
+    "trigger",
+    "tspan",
+    "use",
+    "view",
+    "vkern",
+    "xmp",
+];
+
+fn is_qname(name: &str) -> bool {
+    is_valid_name(name)
+        && name.split_once(':').is_none_or(|(prefix, local)| {
+            !prefix.is_empty() && !local.is_empty() && !local.contains(':')
+        })
+}
+
+fn is_element_name(name: &str) -> bool {
+    let local = local_name(name);
+    is_qname(name)
+        && (class_of(local) != ElementClass::Unknown
+            || UNCLASSED_ELEMENTS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(local)))
+}
+
+fn is_prose(tag: &[u8], attrs: &[Attr<'_>]) -> bool {
+    memchr(b'=', tag).is_none() && !attrs.iter().all(|attr| is_qname(attr.name))
+}
+
 pub(crate) fn local_name(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
@@ -466,6 +643,7 @@ struct Scanner<'s, 'l> {
     stack: Vec<&'s str>,
     fixes: Fixes,
     root_seen: bool,
+    known_root: bool,
 }
 
 pub(crate) fn scan<'s>(source: &'s str, limits: &Limits) -> Result<Scanned<'s>, Error> {
@@ -497,6 +675,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
             stack: Vec::new(),
             fixes: Fixes::default(),
             root_seen: false,
+            known_root: false,
         }
     }
 
@@ -526,7 +705,7 @@ impl<'s, 'l> Scanner<'s, 'l> {
     }
 
     fn step(&mut self) -> Result<(), Stop> {
-        let text_end = self.next_markup();
+        let text_end = self.next_markup(self.pos);
         if text_end > self.pos {
             self.text(self.pos, text_end);
             self.pos = text_end;
@@ -549,8 +728,8 @@ impl<'s, 'l> Scanner<'s, 'l> {
         Ok(())
     }
 
-    fn next_markup(&self) -> usize {
-        let mut at = self.pos;
+    fn next_markup(&self, from: usize) -> usize {
+        let mut at = from;
         while let Some(found) = memchr(b'<', &self.bytes[at..]) {
             at += found;
             match self.bytes.get(at + 1) {
@@ -563,6 +742,19 @@ impl<'s, 'l> Scanner<'s, 'l> {
             }
         }
         self.bytes.len()
+    }
+
+    fn brackets_can_be_text(&self) -> bool {
+        self.mode == Mode::Repair && self.known_root
+    }
+
+    fn literal_text(&mut self) {
+        let end = self.next_markup(self.pos + 1);
+        if let Some(close) = memchr(b'>', &self.bytes[self.pos..end]) {
+            self.edit(self.pos + close, self.pos + close + 1, "&gt;");
+        }
+        self.text(self.pos, end);
+        self.pos = end;
     }
 
     fn edit(&mut self, start: usize, end: usize, text: impl Into<String>) {
@@ -775,6 +967,10 @@ impl<'s, 'l> Scanner<'s, 'l> {
             .take_while(|&&byte| !is_space(byte) && byte != b'>')
             .count();
         let name = &self.src[name_start..name_start + name_len];
+        if self.brackets_can_be_text() && !is_element_name(name) {
+            self.literal_text();
+            return Ok(());
+        }
         let Some(close) = memchr(b'>', &self.bytes[name_start + name_len..]) else {
             return self.close_tag_at_eof();
         };
@@ -863,9 +1059,14 @@ impl<'s, 'l> Scanner<'s, 'l> {
             .take_while(|&&byte| !is_space(byte) && byte != b'/' && byte != b'>')
             .count();
         let name = &self.src[name_start..name_start + name_len];
+        if self.brackets_can_be_text() && !is_element_name(name) {
+            self.literal_text();
+            return Ok(());
+        }
         if !is_valid_name(name) {
             self.fixes.structural = true;
         }
+        let (point_fixes, structural) = (self.fixes.point.len(), self.fixes.structural);
         let Some(tag) = self.parse_attrs(start, name_start + name_len)? else {
             if self.mode == Mode::Strict {
                 return Err(Stop::NotWellNested);
@@ -873,6 +1074,12 @@ impl<'s, 'l> Scanner<'s, 'l> {
             self.rest_is_other();
             return Ok(());
         };
+        if self.brackets_can_be_text() && is_prose(&self.bytes[start..tag.end], &tag.attrs) {
+            self.fixes.point.truncate(point_fixes);
+            self.fixes.structural = structural;
+            self.literal_text();
+            return Ok(());
+        }
         if memchr(0x0C, &self.bytes[start..tag.end]).is_some() {
             self.fixes.structural = true;
         }
@@ -882,6 +1089,8 @@ impl<'s, 'l> Scanner<'s, 'l> {
         if self.stack.is_empty() {
             if self.root_seen {
                 self.fixes.structural = true;
+            } else {
+                self.known_root = is_element_name(name);
             }
             self.root_seen = true;
         }

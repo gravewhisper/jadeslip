@@ -171,6 +171,28 @@ fn void_tags_nested_in_the_strict_pass_do_not_trip_the_depth_limit() {
 }
 
 #[test]
+fn bracketed_words_are_text_only_where_a_damaged_document_has_a_known_root() {
+    assert_eq!(
+        fixed(
+            "<html><p><Level Up!> <Skill: Fireball> <I won!> <svg:rect/> <B>b</B> </Status></html>"
+        ),
+        "<html><p>&lt;Level Up!&gt; &lt;Skill: Fireball&gt; &lt;I won!&gt; <svg:rect/> <B>b</B> &lt;/Status&gt;</html>"
+    );
+    assert_eq!(
+        trace("<html><p><img src=x\n</p><p>a</html>").0,
+        "<html><p><img src=x <= p=/></p><p>a</p></html>"
+    );
+    let well_formed = "<html><p><Status>x</Status></p></html>";
+    assert_eq!(trace(well_formed).0, well_formed);
+    let (package, fixes) = trace("<package><metadata><title>t</metadata><spine/></package>");
+    assert!(fixes.structural);
+    assert_eq!(
+        package,
+        "<package><metadata><title>t</title></metadata><spine/></package>"
+    );
+}
+
+#[test]
 fn class_table_is_case_insensitive_and_unknown_by_default() {
     assert_eq!(class_of("DIV"), ElementClass::Container);
     assert_eq!(class_of("p"), ElementClass::Block);
