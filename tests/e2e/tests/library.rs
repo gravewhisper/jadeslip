@@ -1730,7 +1730,7 @@ fn a_book_switch_closes_questions_about_the_old_book_and_the_picker_holds_the_ke
 
 const SHELF_AUDIT: &str = r#"(()=>{
   const classes = new Set(['article.rcard', 'div.cover', 'span.covertitle', 'img.', 'div.rbody', 'p.kick', 'span.', 'span.dot', 'h3.rtitle', 'p.pline', 'p.quote', 'div.prog', 'span.track', 'span.fill', 'span.stat', 'div.racts', 'button.btn', 'svg.icon', 'use.', 'button.tab', 'span.tabcount', 'div.card', 'button.cardgo', 'span.coverbar', 'span.coverfill', 'span.badge', 'span.cardtitle', 'span.dotted', 'button.trow', 'span.td', 'span.names', 'span.rt', 'span.ru', 'dt.', 'dd.', 'button.menuitem', 'span.grow']);
-  const attributes = new Set(['class', 'id', 'data-key', 'role', 'tabindex', 'style', 'href', 'src', 'alt', 'loading', 'decoding', 'hidden', 'aria-label', 'aria-hidden', 'aria-haspopup', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked']);
+  const attributes = new Set(['class', 'id', 'data-key', 'role', 'tabindex', 'style', 'href', 'src', 'alt', 'loading', 'decoding', 'hidden', 'aria-label', 'aria-hidden', 'aria-haspopup', 'aria-expanded', 'aria-selected', 'aria-current', 'aria-checked', 'title']);
   const strangers = [];
   for (const root of ['recent-cards', 'shelf-tabs', 'shelf-grid', 'shelf-rows', 'shelf-status', 'detail-facts', 'sort-menu']) {
     for (const node of document.getElementById(root).querySelectorAll('*')) {
@@ -1779,6 +1779,7 @@ fn hostile_note_and_title_stay_plain_text() {
     let mut library: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     for entry in library["books"].as_object_mut().unwrap().values_mut() {
         entry["title"] = json!(payload);
+        entry["authors"] = json!([payload]);
         entry["read_point"] = json!({
             "href": "x",
             "point": null,
@@ -1803,6 +1804,10 @@ fn hostile_note_and_title_stay_plain_text() {
     click_id(&mut shelf, "view-list");
     wait_until(&mut shelf, "the list", |app| view(app)["list"] == json!(true));
     assert_eq!(shelf.js(SHELF_AUDIT), json!([]), "the list holds only the shelf's own markup");
+    assert_eq!(
+        shelf.js("[...document.querySelectorAll('#shelf-rows span.ru')].map((name) => name.title)"),
+        json!([payload])
+    );
     assert_eq!(shelf.js("document.querySelectorAll('#library img, #library b').length"), json!(0));
     assert_ne!(shelf.js("document.title"), json!("pwned"));
     shelf.close();
