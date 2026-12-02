@@ -1,18 +1,3 @@
-"""Download a varied corpus of real EPUBs for crates/core/examples/wild_scan.rs.
-
-usage: python3 -I scripts/fetch-wild-epubs.py [--out fixtures/wild] [--only source,...]
-
-Sources, in order: standardebooks, epub3-samples, epub-tests, epubcheck,
-gutenberg, archive. Files land in <out>/<source>/ and every file is listed in
-<out>/manifest.tsv (source, url, sha256, bytes, file). Rerunning skips files
-already on disk. One request per second at most, a generic User-Agent, 400
-books and 3 GB in all, and no file over 100 MB. epub-tests and epubcheck keep
-their test books as unpacked folders, so those are zipped from the repository
-tarball. Gutenberg comes from the gutenberg.pglaf.org mirror and its catalog,
-not from www pages. Archive items must carry a Creative Commons licence or
-CC0; Public Domain Mark items are left out because uploaders often misapply it.
-"""
-
 import argparse
 import csv
 import gzip
@@ -23,7 +8,6 @@ import re
 import sys
 import tarfile
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -33,6 +17,7 @@ USER_AGENT = "epub-corpus-fetch/1.0"
 MAX_BOOKS = 400
 MAX_TOTAL = 3 << 30
 MAX_FILE = 100 << 20
+REQUEST_INTERVAL = 1.0
 CAPS = {
     "standardebooks": 12,
     "epub3-samples": 45,
@@ -41,7 +26,7 @@ CAPS = {
     "gutenberg": 100,
     "archive": 140,
 }
-GUTENBERG = "https://gutenberg.pglaf.org/cache/epub"
+GUTENBERG_MIRROR = "https://gutenberg.pglaf.org/cache/epub"
 ARCHIVE_QUERY = (
     'mediatype:texts AND format:EPUB AND -format:"Single Page Processed JP2 ZIP" '
     "AND -collection:gutenberg AND licenseurl:*creativecommons* AND -licenseurl:*mark*"
@@ -56,7 +41,7 @@ class TooBig(Exception):
 
 def request(url, limit=MAX_FILE):
     global last_request
-    wait = last_request + 1.0 - time.monotonic()
+    wait = last_request + REQUEST_INTERVAL - time.monotonic()
     if wait > 0:
         time.sleep(wait)
     last_request = time.monotonic()
@@ -110,8 +95,8 @@ class Corpus:
         return f"{source}/{safe_name(name)}" in self.rows
 
     def add(self, source, name, url, body):
-        if self.full(source) or len(body) > MAX_FILE:
-            return
+        if len(body) > MAX_FILE:
+            raise TooBig(url)
         file = f"{source}/{safe_name(name)}"
         path = self.out / file
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,7 +118,7 @@ class Corpus:
             return
         try:
             self.add(source, name, url, request(url))
-        except (urllib.error.URLError, TooBig, TimeoutError, OSError) as error:
+        except (OSError, TooBig) as error:
             print(f"  skip {url}: {error}", flush=True)
 
     def save(self):
@@ -181,16 +166,21 @@ def zipped_tests(corpus, source, repo, branch):
     for name, mimetype in pick(sorted(books), CAPS[source]):
         if corpus.has(source, name) or corpus.full(source):
             continue
-        if mimetype is None:
-            corpus.add(source, name, tree + name, members[name])
-            continue
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w") as book:
-            book.writestr("mimetype", mimetype, zipfile.ZIP_STORED)
-            for member in sorted(members):
-                if member.startswith(name + "/") and member != name + "/mimetype":
-                    book.writestr(member[len(name) + 1 :], members[member], zipfile.ZIP_DEFLATED)
-        corpus.add(source, name, tree + name, buffer.getvalue())
+        body = members[name] if mimetype is None else zipped(members, name, mimetype)
+        try:
+            corpus.add(source, name, tree + name, body)
+        except TooBig as error:
+            print(f"  skip {tree + name}: {error}", flush=True)
+
+
+def zipped(members, name, mimetype):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as book:
+        book.writestr("mimetype", mimetype, zipfile.ZIP_STORED)
+        for member in sorted(members):
+            if member.startswith(name + "/") and member != name + "/mimetype":
+                book.writestr(member[len(name) + 1 :], members[member], zipfile.ZIP_DEFLATED)
+    return buffer.getvalue()
 
 
 def epub_tests(corpus):
@@ -202,12 +192,12 @@ def epubcheck(corpus):
 
 
 def gutenberg(corpus):
-    catalog = gzip.decompress(request(f"{GUTENBERG}/feeds/pg_catalog.csv.gz", 64 << 20))
+    catalog = gzip.decompress(request(f"{GUTENBERG_MIRROR}/feeds/pg_catalog.csv.gz", 64 << 20))
     rows = csv.DictReader(io.StringIO(catalog.decode("utf-8")))
     numbers = sorted(int(row["Text#"]) for row in rows if row["Type"] == "Text")
     for at, number in enumerate(pick(numbers, CAPS["gutenberg"])):
         file = f"pg{number}-images.epub" if at % 3 == 2 else f"pg{number}.epub"
-        corpus.download("gutenberg", file, f"{GUTENBERG}/{number}/{file}")
+        corpus.download("gutenberg", file, f"{GUTENBERG_MIRROR}/{number}/{file}")
 
 
 def archive(corpus):
@@ -222,7 +212,7 @@ def archive(corpus):
             continue
         try:
             files = fetch_json(f"https://archive.org/metadata/{urllib.parse.quote(doc)}/files")["result"]
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+        except (OSError, TooBig, ValueError, KeyError) as error:
             print(f"  skip {doc}: {error}", flush=True)
             continue
         epubs = [
@@ -249,7 +239,20 @@ SOURCES = {
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(
+        description=(
+            "Download a varied corpus of real EPUBs for crates/core/examples/wild_scan.rs. "
+            "Sources, in order: standardebooks, epub3-samples, epub-tests, epubcheck, "
+            "gutenberg, archive. Files land in <out>/<source>/ and every file is listed in "
+            "<out>/manifest.tsv (source, url, sha256, bytes, file). Rerunning skips files "
+            "already on disk. One request per second at most, a generic User-Agent, 400 "
+            "books and 3 GB in all, and no file over 100 MB. epub-tests and epubcheck keep "
+            "their test books as unpacked folders, so those are zipped from the repository "
+            "tarball. Gutenberg comes from the gutenberg.pglaf.org mirror and its catalog, "
+            "not from www pages. Archive items must carry a Creative Commons licence or "
+            "CC0; Public Domain Mark items are left out because uploaders often misapply it."
+        )
+    )
     parser.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "fixtures" / "wild"))
     parser.add_argument("--only", default=",".join(SOURCES))
     args = parser.parse_args()
@@ -262,7 +265,7 @@ def main():
             continue
         try:
             SOURCES[source](corpus)
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TooBig) as error:
+        except (OSError, TooBig, ValueError, KeyError) as error:
             print(f"  {source} stopped: {error}", flush=True)
     corpus.save()
     for source in SOURCES:
