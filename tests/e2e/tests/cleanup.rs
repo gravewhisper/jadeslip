@@ -89,6 +89,8 @@ const INSTALL: &str = r"(()=>{
         ...describe(row),
         inserted: row.querySelector('ins').textContent,
         struck: getComputedStyle(row.querySelector('.mark')).textDecorationLine,
+        markColor: getComputedStyle(row.querySelector('.mark')).color,
+        snipColor: getComputedStyle(row.querySelector('.snip')).color,
         ...centre(row),
       })),
       heads: [...list.querySelectorAll('.chapter-head')].filter(inView).map((head) => {
@@ -579,6 +581,22 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
     assert_eq!(some["indeterminate"], true, "a chapter with some rows unticked shows a mixed checkbox");
     assert_eq!(some["count"], format!("{} of {} changes", of_chapter(0) - 2, of_chapter(0)));
     assert_eq!(state(&mut app)["summary"], summary_left(&changes, &unticked, title_note));
+    let styled = state(&mut app);
+    let shown_row = |k: usize| {
+        styled["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["index"] == review["rows"][k]["index"])
+            .unwrap()
+            .clone()
+    };
+    for k in [0, 2] {
+        let row = shown_row(k);
+        assert_eq!(row["struck"], "none", "an unticked change is not struck through: {row}");
+        assert_eq!(row["markColor"], row["snipColor"], "an unticked change keeps the text colour: {row}");
+    }
+    assert_eq!(shown_row(1)["struck"], "line-through", "a ticked change stays struck through");
 
     let whole = 2;
     let head = reveal_head(&mut app, &where_of[whole]);
