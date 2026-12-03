@@ -678,6 +678,69 @@ pub fn toc_nested_ncx(zip: &mut ZipWriter) -> io::Result<Truth> {
     written(package, "toc", true, true, zip)
 }
 
+fn part_opener_book(
+    name: &'static str,
+    title: &str,
+    opener: &str,
+    zip: &mut ZipWriter,
+) -> io::Result<Truth> {
+    let mut package = Package::new(name, title);
+    package.items.push(Item::nav(false));
+    package.items.push(Item::page(
+        "intro",
+        "Text/intro.xhtml",
+        Kind::Text,
+        Some("Introduction"),
+        image_page(
+            "Introduction",
+            "<h1>Introduction</h1>\n<p>A short note from the scraper about where this book came from.</p>",
+        ),
+    ));
+    package.items.push(Item::page(
+        "part",
+        "Text/part.xhtml",
+        Kind::Text,
+        Some("Volume 1"),
+        image_page("Volume 1", opener),
+    ));
+    let total = 3;
+    let mut chapters = Vec::new();
+    for ordinal in 0..total {
+        let label = chapter_title(name, ordinal);
+        let href = format!("Text/c{ordinal:02}.xhtml");
+        chapters.push(TocNode::link(label.clone(), href.clone()));
+        package.items.push(Item::prose(
+            &format!("c{ordinal:02}"),
+            &href,
+            spec(name, ordinal, total, Some(label)),
+        ));
+    }
+    package.toc = vec![TocNode {
+        label: "Volume 1".to_owned(),
+        target: Some("Text/part.xhtml".to_owned()),
+        children: chapters,
+    }];
+    written(package, "toc", true, true, zip)
+}
+
+pub fn toc_volume_page(zip: &mut ZipWriter) -> io::Result<Truth> {
+    part_opener_book(
+        "toc-volume-page",
+        "Toc Volume Page",
+        "<h1>Volume 1</h1>",
+        zip,
+    )
+}
+
+pub fn toc_volume_title_page(zip: &mut ZipWriter) -> io::Result<Truth> {
+    part_opener_book(
+        "toc-volume-title-page",
+        "Toc Volume Title Page",
+        "<h1>Volume 1</h1>\n<p>Second edition, printed by the Fixture Press.</p>",
+        zip,
+    )
+}
+
 pub fn mimetype_not_first(zip: &mut ZipWriter) -> io::Result<Truth> {
     let name = "mimetype-not-first";
     let mut package = Package::new(name, "Mimetype Not First");

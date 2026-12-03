@@ -709,6 +709,26 @@ fn start_chapter_follows_the_toc_and_skips_the_nav_document() {
 }
 
 #[test]
+fn start_chapter_passes_a_volume_page_that_only_names_itself() {
+    let opens_on = |book| {
+        let reader = open(book);
+        let start = reader.start_chapter().unwrap();
+        reader
+            .toc()
+            .unwrap()
+            .entries
+            .iter()
+            .find(|entry| entry.target == Some(start))
+            .unwrap()
+            .label
+            .clone()
+    };
+    let chapter_one = opens_on("toc-volume-page");
+    assert!(chapter_one.starts_with("Chapter 1:"), "{chapter_one}");
+    assert_eq!(opens_on("toc-volume-title-page"), "Volume 1");
+}
+
+#[test]
 fn kinds_and_titles_match_the_sidecars() {
     for book in books() {
         if book.starts_with("bomb-") || book.starts_with("large-") {

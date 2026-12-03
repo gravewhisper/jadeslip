@@ -97,6 +97,8 @@ pub const CATALOG: &[BookDef] = &[
     plain("toc-ncx-only", books::toc_ncx_only),
     plain("toc-nested-nav", books::toc_nested_nav),
     plain("toc-nested-ncx", books::toc_nested_ncx),
+    plain("toc-volume-page", books::toc_volume_page),
+    plain("toc-volume-title-page", books::toc_volume_title_page),
     plain("mimetype-not-first", books::mimetype_not_first),
     BookDef {
         name: "toc-hostile",
