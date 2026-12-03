@@ -550,6 +550,38 @@ fn marks_keep_their_place_and_never_touch_the_book() {
     let left = scratch.library().marks(key).unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].id, two.id);
+    assert_eq!(left[0].kind, MarkKind::Bookmark);
+}
+
+#[test]
+fn a_highlight_keeps_its_kind_and_its_note_can_change() {
+    let scratch = Scratch::new("marks-kind");
+    let path = scratch.copy(SOURCE, "book.epub");
+    let library = scratch.library();
+    let book = library.open_book(&path).unwrap();
+    let key = key_of(&book);
+    let ix = first_text_chapter(&book);
+    let (anchor, _) = whole_range_in_second_line(&book, ix);
+    let mark = library
+        .add_mark_of(key, MarkKind::Highlight, anchor, None)
+        .unwrap();
+    let noted = library
+        .set_mark_note(key, mark.id, Some("  why it matters ".to_owned()))
+        .unwrap();
+    assert_eq!(noted.note.as_deref(), Some("why it matters"));
+    let kept = scratch.library().marks(key).unwrap();
+    assert_eq!(kept[0].kind, MarkKind::Highlight);
+    assert_eq!(kept[0].note.as_deref(), Some("why it matters"));
+    assert_eq!(kept[0].created_at, mark.created_at);
+    library.set_mark_note(key, mark.id, Some("   ".to_owned())).unwrap();
+    assert_eq!(library.marks(key).unwrap()[0].note, None);
+    assert!(library.set_mark_note(key, mark.id + 1, None).is_err());
+}
+
+#[test]
+fn a_marks_file_without_kinds_reads_as_bookmarks() {
+    let parsed = parse_marks(br#"{"version":1,"marks":[{"id":1,"anchor":{"href":"a.xhtml","vis_hint":0,"exact":"x","prefix":"","suffix":""},"note":null,"created_at":5}]}"#).unwrap();
+    assert_eq!(parsed[0].kind, MarkKind::Bookmark);
 }
 
 #[test]

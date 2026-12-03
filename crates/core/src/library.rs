@@ -187,12 +187,27 @@ impl ShelfEntry {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkKind {
+    #[default]
+    Bookmark,
+    Highlight,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Mark {
     pub id: u64,
     pub anchor: Anchor,
     pub note: Option<String>,
     pub created_at: u64,
+    #[serde(default)]
+    pub kind: MarkKind,
+}
+
+fn tidy_note(note: Option<String>) -> Option<String> {
+    note.map(|text| text.trim().chars().take(MAX_NOTE_CHARS).collect::<String>())
+        .filter(|text| !text.is_empty())
 }
 
 type Records = BTreeMap<BookKey, ShelfEntry>;
@@ -813,6 +828,16 @@ impl Library {
         anchor: Anchor,
         note: Option<String>,
     ) -> Result<Mark, Error> {
+        self.add_mark_of(key, MarkKind::Bookmark, anchor, note)
+    }
+
+    pub fn add_mark_of(
+        &self,
+        key: BookKey,
+        kind: MarkKind,
+        anchor: Anchor,
+        note: Option<String>,
+    ) -> Result<Mark, Error> {
         let _records = self.lock();
         let mut marks = self.read_marks(key)?;
         let mark = Mark {
@@ -822,14 +847,31 @@ impl Library {
                 .max()
                 .map_or(1, |id| id + 1),
             anchor,
-            note: note
-                .map(|text| text.trim().chars().take(MAX_NOTE_CHARS).collect::<String>())
-                .filter(|text| !text.is_empty()),
+            note: tidy_note(note),
             created_at: now_ms(),
+            kind,
         };
         marks.push(mark.clone());
         self.write_marks(key, &marks)?;
         Ok(mark)
+    }
+
+    pub fn set_mark_note(
+        &self,
+        key: BookKey,
+        id: u64,
+        note: Option<String>,
+    ) -> Result<Mark, Error> {
+        let _records = self.lock();
+        let mut marks = self.read_marks(key)?;
+        let mark = marks
+            .iter_mut()
+            .find(|mark| mark.id == id)
+            .ok_or_else(|| Error::Book("That note is gone.".to_owned()))?;
+        mark.note = tidy_note(note);
+        let changed = mark.clone();
+        self.write_marks(key, &marks)?;
+        Ok(changed)
     }
 
     pub fn delete_mark(&self, key: BookKey, id: u64) -> Result<(), Error> {

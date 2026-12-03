@@ -57,7 +57,7 @@ pub use cover::{CoverFormat, CoverRef, ValidatedImage};
 pub use edit::{AfterBlock, BlockChange, BlockEdits, BlockOrigin, SaveOutcome, SavedChapter};
 pub use history::{DiffKind, DiffPart, PointId, PointKind, Pruned};
 pub use library::{
-    AddOutcome, CoverFound, CoverStamp, Library, LibraryConfig, Mark, Migration, Removal,
+    AddOutcome, CoverFound, CoverStamp, Library, LibraryConfig, Mark, MarkKind, Migration, Removal,
     ResumePoint, ShelfAdd, ShelfEntry, WordStamp, key_hex, parse_key,
 };
 pub use manage::{
