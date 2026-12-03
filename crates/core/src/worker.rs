@@ -434,6 +434,7 @@ fn harden_child(book_fd: i32, parent: libc::pid_t, open_fds: &mut OpenFds) -> io
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn cap_address_space(memory_cap: u64) -> io::Result<()> {
+    let memory_cap = libc::rlim_t::try_from(memory_cap).unwrap_or(libc::RLIM_INFINITY);
     let memory = libc::rlimit {
         rlim_cur: memory_cap,
         rlim_max: memory_cap,
