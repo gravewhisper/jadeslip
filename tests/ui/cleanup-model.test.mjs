@@ -20,8 +20,13 @@ const preview = (extra = {}) => ({
   ...extra,
 });
 
+function withEveryRule(state) {
+  for (const entry of state.rules) if (!entry.on) toggleRule(state, entry.rule);
+  return state;
+}
+
 function counted(extra = {}) {
-  const state = countingState(SPECS, 7);
+  const state = withEveryRule(countingState(SPECS, 7));
   takeBatch(state, { ...base, groups: [group(0, [hit('heading'), hit('watermark'), hit('notes')]), group(1, [hit('notes')])] });
   takeBatch(state, { ...base, done: 3, groups: [group(2, [hit('watermark')])], preview: preview(extra), end: { kind: 'done' } });
   return state;
@@ -34,6 +39,18 @@ test('counting shows progress and no counts until the preview ends', () => {
   assert.equal(statusText({ ...state, done: 2400, total: 6191 }), '2,400 of 6,191 chapters checked');
   assert.equal(ruleCountText(state, state.rules[0]), 'Counting…');
   assert.equal(canClean(state, remaining(state, emptyChoices())), false);
+});
+
+test('translator notes start unchecked, so their rows stay out until the reader checks them', () => {
+  const state = countingState(SPECS, 4);
+  assert.deepEqual(state.rules.map(({ rule, on }) => [rule, on]), [['watermark', true], ['notes', false], ['heading', true]]);
+  takeBatch(state, { ...base, done: 3, groups: [group(0, [hit('watermark'), hit('notes')]), group(1, [hit('notes')])], preview: preview({ matches: 3, rules: [{ rule: 'watermark', matches: 1, chapters: 1 }, { rule: 'notes', matches: 2, chapters: 2 }, { rule: 'heading', matches: 0, chapters: 0 }] }), end: { kind: 'done' } });
+  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 1, titles: 0, chapters: 1 });
+  assert.deepEqual(exclusionsOf(state, emptyChoices()), [{ kind: 'rule', rule: 'notes' }]);
+  assert.deepEqual(viewOf(state).rows.map((row) => row.hit.rule), ['watermark']);
+  toggleRule(state, 'notes');
+  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 3, titles: 0, chapters: 2 });
+  assert.deepEqual(exclusionsOf(state, emptyChoices()), []);
 });
 
 test('the finished preview fills every rule from its tally', () => {
@@ -126,7 +143,7 @@ const WITH_TITLES = [...SPECS, { rule: 'titles', label: 'Fix chapter titles', de
 const fix = (from, to) => ({ ...hit('titles', from), replaced: to });
 
 function countedWithTitles(extra = {}) {
-  const state = countingState(WITH_TITLES, 9);
+  const state = withEveryRule(countingState(WITH_TITLES, 9));
   const groups = [group(0, [fix('Chapter 1 - Dawn', '1 Dawn'), hit('watermark')]), group(1, [fix('Chapter 2: Dusk', '2 Dusk')]), group(2, [hit('notes')])];
   takeBatch(state, {
     ...base, done: 3, groups, end: { kind: 'done' },

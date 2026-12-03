@@ -9,10 +9,12 @@ export const INTRO = 'Removes whole paragraphs and fixes chapter titles. The sto
 const TITLES = 'titles';
 const titles = (value) => plural(value, 'chapter title', 'chapter titles');
 
+const STARTS_OFF = new Set(['notes']);
+
 export function countingState(specs, previewId) {
   return {
     phase: 'counting',
-    rules: specs.map(({ rule, label, detail }) => ({ rule, label, detail, matches: 0, chapters: 0, on: true })),
+    rules: specs.map(({ rule, label, detail }) => ({ rule, label, detail, matches: 0, chapters: 0, on: !STARTS_OFF.has(rule) })),
     done: 0,
     total: 0,
     previewId,

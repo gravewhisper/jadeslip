@@ -33,6 +33,7 @@ const INSTALL: &str = r"(()=>{
       dialog: shown('cleanup-dialog'),
       counts: [...document.querySelectorAll('#cleanup-rules .cleanup-count')].map((node) => node.textContent),
       labels: [...document.querySelectorAll('#cleanup-rules strong')].map((node) => node.textContent),
+      checked: [...document.querySelectorAll('#cleanup-rules input')].map((node) => node.checked),
       status: element('cleanup-status').textContent,
       stopShown: !element('cleanup-stop').hidden,
       showEnabled: !element('cleanup-show').disabled,
@@ -69,6 +70,7 @@ const INSTALL: &str = r"(()=>{
       })),
     }),
     spot: (id) => centre(element(id)),
+    spotRule: (rule) => centre(document.querySelector(`#cleanup-rules input[data-rule=${rule}]`)),
     click: (id) => { element(id).click(); return true; },
     type: (id, text) => {
       const input = element(id);
@@ -195,6 +197,21 @@ fn expected_counts(truth: &Value) -> Vec<String> {
             )
         })
         .collect()
+}
+
+fn status_for(planted: &[&Value], fixes: &[Value]) -> String {
+    let touched: std::collections::BTreeSet<u64> = planted
+        .iter()
+        .copied()
+        .chain(fixes)
+        .map(|line| line["chapter"].as_u64().unwrap())
+        .collect();
+    format!(
+        "{} paragraphs will be removed and {} chapter titles fixed, in {} chapters.",
+        planted.len(),
+        fixes.len(),
+        touched.len()
+    )
 }
 
 fn counted(app: &mut App) -> Value {
@@ -347,15 +364,16 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
         .chain(fixes)
         .map(|line| line["chapter"].as_u64().unwrap())
         .collect();
-    assert_eq!(
-        ready["status"],
-        format!(
-            "{} paragraphs will be removed and {} chapter titles fixed, in {} chapters.",
-            planted.len(),
-            fixes.len(),
-            touched.len()
-        )
-    );
+    assert_eq!(ready["checked"], json!([true, false, true, true]), "translator notes start unchecked");
+    let without_notes: Vec<&Value> = planted.iter().filter(|line| line["rule"] != "notes").collect();
+    assert!(without_notes.len() < planted.len());
+    assert_eq!(ready["status"], status_for(&without_notes, fixes));
+
+    let notes = app.js("window.__c.spotRule('notes')");
+    click_at(&mut app, &notes);
+    let everything = status_for(&planted.iter().collect::<Vec<_>>(), fixes);
+    let with_notes = wait_for(&mut app, "the notes to count", |now| now["status"] == everything.as_str());
+    assert_eq!(with_notes["checked"], json!([true, true, true, true]));
 
     click_id(&mut app, "cleanup-show");
     let review = wait_for(&mut app, "the clean-up preview", |now| {
@@ -617,22 +635,26 @@ fn a_shelf_book_is_cleaned_in_its_own_copy_and_the_added_file_stays_as_it_was() 
     let done = wait_for(&mut app, "the undo bar", |now| !now["undo"].as_str().unwrap().is_empty());
     let planted = truth["clean"]["planted"].as_array().unwrap();
     let fixes = truth["clean"]["titles"].as_array().unwrap();
-    let removing = format!("Removed {} paragraphs and fixed {} chapter titles", planted.len(), fixes.len());
+    let (notes, junk): (Vec<&Value>, Vec<&Value>) = planted.iter().partition(|line| line["rule"] == "notes");
+    let removing = format!("Removed {} paragraphs and fixed {} chapter titles", junk.len(), fixes.len());
     assert!(done["undo"].as_str().unwrap().starts_with(&removing));
     app.close();
 
     assert_eq!(fs::read(&source).unwrap(), original, "the added file stays as it was");
     let after = chapters(&copy);
-    let removed: usize = planted
-        .iter()
-        .map(|line| {
-            let ix = line["chapter"].as_u64().unwrap() as usize;
-            let text = line["text"].as_str().unwrap();
-            let fix = fixes.iter().find(|fix| fix["chapter"] == ix);
-            before[ix].text.matches(text).count() - after[ix].text.matches(text).count() - retitled_away(fix, text)
-        })
-        .sum();
-    assert_eq!(removed, planted.len(), "the shelf copy lost every planted line");
+    let removed = |lines: &[&Value]| -> usize {
+        lines
+            .iter()
+            .map(|line| {
+                let ix = line["chapter"].as_u64().unwrap() as usize;
+                let text = line["text"].as_str().unwrap();
+                let fix = fixes.iter().find(|fix| fix["chapter"] == ix);
+                before[ix].text.matches(text).count() - after[ix].text.matches(text).count() - retitled_away(fix, text)
+            })
+            .sum()
+    };
+    assert_eq!(removed(&junk), junk.len(), "the shelf copy lost every planted line the default rules find");
+    assert_eq!(removed(&notes), 0, "translator notes stay while their rule is off");
     let _ = fs::remove_dir_all(&dir);
 }
 
