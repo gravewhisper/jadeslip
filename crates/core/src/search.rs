@@ -1,7 +1,7 @@
 use crate::book::ChapterRow;
 use crate::clean::{Change, Chapter, CleanRule, find};
 use crate::replace::Replacer;
-use crate::worker;
+use crate::worker::{self, InProcessEngine};
 use crate::zip::ReadAt;
 use crate::{ChapterIx, ChapterRev, Error, Reader, VisRange, VisibleText};
 use serde::{Deserialize, Serialize};
@@ -133,6 +133,7 @@ pub type ChapterDelay = Arc<dyn Fn(ChapterIx) -> Duration + Send + Sync>;
 #[derive(Clone)]
 pub enum RegexRunner {
     Workers(PathBuf),
+    InProcess(InProcessEngine),
 }
 
 #[derive(Clone)]
@@ -544,7 +545,14 @@ fn clean_chapter(run: &Run, rules: &[CleanRule], chapter: ChapterIx) -> Result<V
         .collect())
 }
 
-fn chapter_thread(run: &Run, search: impl Fn(ChapterIx) -> Result<Vec<Hit>, Error>) {
+fn searched(found: Result<Vec<Hit>, Error>) -> Outcome {
+    match found {
+        Ok(hits) => Outcome::Hits(hits),
+        Err(error) => Outcome::Unreadable(error.user_message()),
+    }
+}
+
+pub(crate) fn chapter_thread(run: &Run, search: impl Fn(ChapterIx) -> Outcome) {
     while let Some((position, chapter)) = run.take() {
         if let Some(delay) = &run.options.delay {
             std::thread::sleep(delay(chapter));
@@ -556,11 +564,9 @@ fn chapter_thread(run: &Run, search: impl Fn(ChapterIx) -> Result<Vec<Hit>, Erro
         drop(permit);
         run.put(
             position,
-            match attempt {
-                Ok(Ok(hits)) => Outcome::Hits(hits),
-                Ok(Err(error)) => Outcome::Unreadable(error.user_message()),
-                Err(_) => Outcome::Unreadable("This chapter could not be searched.".to_owned()),
-            },
+            attempt.unwrap_or_else(|_| {
+                Outcome::Unreadable("This chapter could not be searched.".to_owned())
+            }),
         );
     }
 }
@@ -570,7 +576,9 @@ fn start_literal(run: &Arc<Run>, regex: regex::Regex) {
         let run = run.clone();
         let regex = regex.clone();
         std::thread::spawn(move || {
-            chapter_thread(&run, |chapter| literal_chapter(&run, &regex, chapter));
+            chapter_thread(&run, |chapter| {
+                searched(literal_chapter(&run, &regex, chapter))
+            });
         });
     }
 }
@@ -580,7 +588,9 @@ fn start_clean(run: &Arc<Run>, rules: &Arc<Vec<CleanRule>>) {
         let run = run.clone();
         let rules = rules.clone();
         std::thread::spawn(move || {
-            chapter_thread(&run, |chapter| clean_chapter(&run, &rules, chapter));
+            chapter_thread(&run, |chapter| {
+                searched(clean_chapter(&run, &rules, chapter))
+            });
         });
     }
 }
@@ -744,6 +754,7 @@ pub(crate) fn run_search(
         },
         Query::Regex { pattern, case } => match &options.regex {
             Some(RegexRunner::Workers(exe)) => worker::start_pool(&run, exe, pattern, *case),
+            Some(RegexRunner::InProcess(engine)) => (engine.start)(&run, pattern, *case),
             None => run.end_early(SearchEnd::Failed(worker::START_FAILED.to_owned())),
         },
         Query::Clean { rules } if rules.is_empty() => return SearchEnd::Done,

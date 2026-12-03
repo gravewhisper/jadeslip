@@ -1,5 +1,7 @@
 use crate::replace::Replacer;
-use crate::search::{Case, Hit, Outcome, POLL, Run, SearchEnd, counted_hit, hit_at};
+use crate::search::{
+    Case, Hit, Outcome, POLL, Run, SearchEnd, chapter_thread, counted_hit, hit_at,
+};
 use crate::{ChapterIx, Limits, Reader};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
@@ -25,6 +27,7 @@ const FLUSH_HITS: usize = 256;
 const FLUSH_AFTER: Duration = Duration::from_millis(20);
 const MAX_REPLACED_BYTES: usize = 1 << 20;
 pub(crate) const START_FAILED: &str = "Regex search could not start, so nothing was searched.";
+const IN_PROCESS_BACKTRACK_LIMIT: usize = 1_000_000;
 
 pub trait PatternEngine {
     type Compiled;
@@ -50,13 +53,7 @@ enum Request {
         limits: Limits,
         book: u64,
     },
-    Chapter {
-        ix: u32,
-        max_hits: u32,
-        delay_ms: u64,
-        template: Option<String>,
-        row_limit: u32,
-    },
+    Chapter(ChapterJob),
     Probe {
         bytes: u64,
     },
@@ -108,8 +105,10 @@ fn exit_on_parent_close() -> Receiver<Request> {
     incoming
 }
 
-struct ChapterFrames<'a, W: Write> {
-    out: &'a mut W,
+type ReplySink<'a> = dyn FnMut(Reply) -> io::Result<()> + 'a;
+
+struct ChapterFrames<'a, 'b> {
+    out: &'a mut ReplySink<'b>,
     pending: Vec<Hit>,
     flushed_at: Instant,
     found: u32,
@@ -118,13 +117,13 @@ struct ChapterFrames<'a, W: Write> {
     oversized: bool,
 }
 
-impl<W: Write> ChapterFrames<'_, W> {
+impl ChapterFrames<'_, '_> {
     fn flush(&mut self) -> io::Result<()> {
         self.flushed_at = Instant::now();
         if self.pending.is_empty() {
             return Ok(());
         }
-        send(self.out, &Reply::Hits(std::mem::take(&mut self.pending)))
+        (self.out)(Reply::Hits(std::mem::take(&mut self.pending)))
     }
 
     fn wants_row(&self) -> bool {
@@ -147,6 +146,7 @@ impl<W: Write> ChapterFrames<'_, W> {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct ChapterJob {
     ix: u32,
     max_hits: u32,
@@ -159,22 +159,22 @@ fn run_chapter<E: PatternEngine>(
     reader: &Reader<File>,
     compiled: &E::Compiled,
     job: &ChapterJob,
-    out: &mut impl Write,
+    out: &mut ReplySink,
 ) -> io::Result<()> {
     let template = job.template.as_deref();
     if let Some(Err(message)) = template.map(|template| E::check_template(compiled, template)) {
-        return send(out, &Reply::BadTemplate(message));
+        return out(Reply::BadTemplate(message));
     }
     let visible = match reader.visible_text(ChapterIx(job.ix)) {
         Ok(visible) => visible,
-        Err(error) => return send(out, &Reply::Unreadable(error.user_message())),
+        Err(error) => return out(Reply::Unreadable(error.user_message())),
     };
-    send(out, &Reply::Loaded)?;
+    out(Reply::Loaded)?;
     if job.delay_ms > 0 {
         std::thread::sleep(Duration::from_millis(job.delay_ms));
     }
     let mut frames = ChapterFrames {
-        out,
+        out: &mut *out,
         pending: Vec::new(),
         flushed_at: Instant::now(),
         found: 0,
@@ -199,13 +199,10 @@ fn run_chapter<E: PatternEngine>(
     };
     let oversized = frames.oversized;
     frames.flush()?;
-    send(
-        out,
-        &match finished {
-            Ok(()) if !oversized => Reply::Done,
-            _ => Reply::Limited,
-        },
-    )
+    out(match finished {
+        Ok(()) if !oversized => Reply::Done,
+        _ => Reply::Limited,
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -258,21 +255,11 @@ fn worker_main<E: PatternEngine>() -> Option<()> {
                 }
                 Err(message) => send(&mut out, &Reply::BadPattern(message)).ok()?,
             },
-            Request::Chapter {
-                ix,
-                max_hits,
-                delay_ms,
-                template,
-                row_limit,
-            } => {
-                let job = ChapterJob {
-                    ix,
-                    max_hits,
-                    delay_ms,
-                    template,
-                    row_limit,
-                };
-                run_chapter::<E>(reader.as_ref()?, compiled.as_ref()?, &job, &mut out).ok()?;
+            Request::Chapter(job) => {
+                run_chapter::<E>(reader.as_ref()?, compiled.as_ref()?, &job, &mut |reply| {
+                    send(&mut out, &reply)
+                })
+                .ok()?;
             }
             Request::Probe { bytes } => {
                 let refused = Vec::<u8>::new().try_reserve_exact(bytes as usize).is_err();
@@ -669,20 +656,27 @@ fn delay_of(run: &Run, chapter: ChapterIx) -> u64 {
         .map_or(0, |delay| delay(chapter).as_millis() as u64)
 }
 
-fn wait_for_chapter(worker: &mut Worker, run: &Run, chapter: ChapterIx) -> (Outcome, bool) {
-    let mut hits = Vec::new();
+fn chapter_job(run: &Run, chapter: ChapterIx, delay_ms: u64) -> ChapterJob {
     let scan = run.scan.as_deref();
-    let template = scan.and_then(|scan| match &scan.replacer {
-        Replacer::Template(template) => Some(template.clone()),
-        Replacer::Literal { .. } | Replacer::Remove => None,
-    });
-    let sent = worker.request(&Request::Chapter {
+    ChapterJob {
         ix: chapter.0,
         max_hits: run.hits_wanted(),
-        delay_ms: delay_of(run, chapter),
-        template,
+        delay_ms,
+        template: scan.and_then(|scan| match &scan.replacer {
+            Replacer::Template(template) => Some(template.clone()),
+            Replacer::Literal { .. } | Replacer::Remove => None,
+        }),
         row_limit: scan.map_or(u32::MAX, |scan| scan.row_limit),
-    });
+    }
+}
+
+fn wait_for_chapter(worker: &mut Worker, run: &Run, chapter: ChapterIx) -> (Outcome, bool) {
+    let mut hits = Vec::new();
+    let sent = worker.request(&Request::Chapter(chapter_job(
+        run,
+        chapter,
+        delay_of(run, chapter),
+    )));
     if sent.is_err() {
         return (Outcome::Limited(hits), false);
     }
@@ -777,6 +771,79 @@ pub(crate) fn start_pool(run: &Arc<Run>, exe: &Path, pattern: &str, case: Case) 
         }
         supervise(&run, &pattern, Some(first));
     });
+}
+
+#[derive(Clone, Copy)]
+pub struct InProcessEngine {
+    pub(crate) start: fn(&Arc<Run>, &str, Case),
+}
+
+impl InProcessEngine {
+    pub fn new<E: PatternEngine + 'static>() -> InProcessEngine
+    where
+        E::Compiled: Send + Sync + 'static,
+    {
+        InProcessEngine {
+            start: start_in_process::<E>,
+        }
+    }
+}
+
+fn start_in_process<E: PatternEngine + 'static>(run: &Arc<Run>, pattern: &str, case: Case)
+where
+    E::Compiled: Send + Sync + 'static,
+{
+    let run = run.clone();
+    let pattern = pattern.to_owned();
+    std::thread::spawn(move || {
+        let compiled = match E::compile(&pattern, case, Some(IN_PROCESS_BACKTRACK_LIMIT)) {
+            Ok(compiled) => Arc::new(compiled),
+            Err(message) => return run.end_early(SearchEnd::BadPattern(message)),
+        };
+        for _ in 0..run.options.threads.max(1) {
+            let run = run.clone();
+            let compiled = compiled.clone();
+            std::thread::spawn(move || {
+                chapter_thread(&run, |chapter| {
+                    search_in_process::<E>(&run, &compiled, chapter)
+                });
+            });
+        }
+    });
+}
+
+fn search_in_process<E: PatternEngine>(
+    run: &Run,
+    compiled: &E::Compiled,
+    chapter: ChapterIx,
+) -> Outcome {
+    let mut hits = Vec::new();
+    let mut ended = None;
+    let mut deadline = Instant::now() + LOAD_DEADLINE;
+    let job = chapter_job(run, chapter, 0);
+    let sent = run_chapter::<E>(&run.reader, compiled, &job, &mut |reply| {
+        if run.is_stopped() || Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match reply {
+            Reply::Loaded => deadline = Instant::now() + run.deadline_for(chapter),
+            Reply::Hits(more) => hits.extend(more),
+            reply => ended = Some(reply),
+        }
+        Ok(())
+    });
+    if sent.is_err() {
+        return Outcome::Limited(hits);
+    }
+    match ended {
+        Some(Reply::Done) => Outcome::Hits(hits),
+        Some(Reply::Unreadable(message)) => Outcome::Unreadable(message),
+        Some(Reply::BadTemplate(message)) => {
+            run.end_early(SearchEnd::BadPattern(message));
+            Outcome::Limited(hits)
+        }
+        _ => Outcome::Limited(hits),
+    }
 }
 
 #[doc(hidden)]

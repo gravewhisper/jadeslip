@@ -89,7 +89,7 @@ pub use theme::{
     MIN_TEXT_CONTRAST, PAIRS, Palette, Rgb, adjust_ink, contrast, derive, replaces_book_colours,
 };
 pub use trash::Trash;
-pub use worker::{PatternEngine, probe_worker, run_worker};
+pub use worker::{InProcessEngine, PatternEngine, probe_worker, run_worker};
 pub use zip::{EntryName, NewEntry, ReadAt, RecordingReader, RevertKind, RevertRow};
 
 use serde::{Deserialize, Serialize};
