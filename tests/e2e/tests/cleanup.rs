@@ -1,6 +1,7 @@
 use jadeslip_core::{DEFAULT_LIMITS, Extracted, Reader};
-use jadeslip_e2e::{App, KEY_ENTER, generated_book, largest_real_book, scratch_dir};
+use jadeslip_e2e::{App, KEY_ENTER, MASK_SHIFT, generated_book, largest_real_book, scratch_dir};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -26,6 +27,32 @@ const INSTALL: &str = r"(()=>{
     const box = node.getBoundingClientRect();
     const frame = list.getBoundingClientRect();
     return !node.hidden && box.height > 0 && box.top >= frame.top && box.bottom <= frame.bottom;
+  };
+  const pressedOf = (row) => list.querySelector(`.row-tick:not([hidden])[data-index='${row.dataset.index}']`)?.getAttribute('aria-pressed') ?? null;
+  const describe = (row) => ({
+    index: Number(row.dataset.index),
+    where: row.querySelector('.where').textContent,
+    mark: row.querySelector('.mark').textContent,
+    note: row.querySelector('.note').textContent,
+    pressed: pressedOf(row),
+  });
+  const scrollTo = (top) => {
+    list.scrollTop = top;
+    list.dispatchEvent(new Event('scroll'));
+  };
+  const isHead = (where) => (node) => node.classList.contains('chapter-head') && node.querySelector('.chapter-name').textContent === where;
+  const isRow = (where, mark, note) => (node) => node.classList.contains('result') && node.querySelector('.where').textContent === where
+    && node.querySelector('.mark').textContent === mark && node.querySelector('.note').textContent === note;
+  const reveal = (wanted) => {
+    for (let top = 0; top < list.scrollHeight; top += 200) {
+      scrollTo(top);
+      const found = [...element('search-spacer').children].find((node) => !node.hidden && wanted(node));
+      if (found) {
+        scrollTo(parseFloat(found.style.top) - 40);
+        return true;
+      }
+    }
+    return false;
   };
   let frames = null;
   window.__c = {
@@ -59,18 +86,39 @@ const INSTALL: &str = r"(()=>{
         entry: Number(row.dataset.entry), title: row.querySelector('.t').textContent,
       })),
       rows: [...list.querySelectorAll('.result')].filter(inView).map((row) => ({
-        index: Number(row.dataset.index),
-        mark: row.querySelector('.mark').textContent,
+        ...describe(row),
         inserted: row.querySelector('ins').textContent,
-        note: row.querySelector('.note').textContent,
         struck: getComputedStyle(row.querySelector('.mark')).textDecorationLine,
         ...centre(row),
       })),
+      heads: [...list.querySelectorAll('.chapter-head')].filter(inView).map((head) => {
+        const box = head.querySelector('input');
+        return {
+          item: Number(box.dataset.item),
+          name: head.querySelector('.chapter-name').textContent,
+          count: head.querySelector('.chapter-count').textContent,
+          checked: box.checked,
+          indeterminate: box.indeterminate,
+          ...centre(box),
+        };
+      }),
+      skips: [...list.querySelectorAll('.row-skip')].filter((skip) => !skip.hidden).length,
       ticks: [...list.querySelectorAll('.row-tick')].filter(inView).map((tick) => ({
         index: Number(tick.dataset.index), pressed: tick.getAttribute('aria-pressed'), ...centre(tick),
       })),
     }),
     spot: (id) => centre(element(id)),
+    revealHead: (where) => reveal(isHead(where)),
+    revealRow: (where, mark, note) => reveal(isRow(where, mark, note)),
+    sweep: () => {
+      const seen = new Map();
+      for (let top = 0; top < list.scrollHeight; top += 200) {
+        scrollTo(top);
+        for (const row of list.querySelectorAll('.result:not([hidden])')) seen.set(Number(row.dataset.index), describe(row));
+      }
+      scrollTo(0);
+      return [...seen.values()].sort((a, b) => a.index - b.index);
+    },
     spotRule: (rule) => centre(document.querySelector(`#cleanup-rules input[data-rule=${rule}]`)),
     click: (id) => { element(id).click(); return true; },
     type: (id, text) => {
@@ -213,6 +261,85 @@ fn status_for(planted: &[&Value], fixes: &[Value]) -> String {
         fixes.len(),
         touched.len()
     )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Change {
+    chapter: usize,
+    note: String,
+    mark: String,
+}
+
+fn every_change(truth: &Value, labels: &Value) -> Vec<Change> {
+    let label = |rule: &str| {
+        let at = RULES.iter().position(|known| *known == rule).unwrap();
+        labels[at].as_str().unwrap().to_owned()
+    };
+    let planted = truth["clean"]["planted"].as_array().unwrap().iter().map(|line| Change {
+        chapter: line["chapter"].as_u64().unwrap() as usize,
+        note: label(line["rule"].as_str().unwrap()),
+        mark: line["text"].as_str().unwrap().to_owned(),
+    });
+    let fixes = truth["clean"]["titles"].as_array().unwrap().iter().map(|fix| Change {
+        chapter: fix["chapter"].as_u64().unwrap() as usize,
+        note: label("titles"),
+        mark: fix["from"].as_str().unwrap().to_owned(),
+    });
+    planted.chain(fixes).collect()
+}
+
+fn summary_left(changes: &[Change], unticked: &BTreeSet<Change>, title_note: &str) -> String {
+    let left: Vec<&Change> = changes.iter().filter(|change| !unticked.contains(*change)).collect();
+    let titles = left.iter().filter(|change| change.note == title_note).count();
+    let chapters: BTreeSet<usize> = left.iter().map(|change| change.chapter).collect();
+    format!(
+        "{} paragraphs will be removed and {titles} chapter titles fixed, in {} chapters.",
+        left.len() - titles,
+        chapters.len()
+    )
+}
+
+fn head_named(now: &Value, name: &str) -> Option<Value> {
+    now["heads"].as_array().unwrap().iter().find(|head| head["name"] == name).cloned()
+}
+
+fn reveal_head(app: &mut App, name: &str) -> Value {
+    assert_eq!(app.js(&format!("window.__c.revealHead({})", json!(name))), json!(true), "a header for {name}");
+    wait_for(app, "the chapter header in view", |now| head_named(now, name).is_some());
+    head_named(&state(app), name).unwrap()
+}
+
+fn tick_of(app: &mut App, where_: &str, change: &Change) -> Value {
+    let found = app.js(&format!(
+        "window.__c.revealRow({}, {}, {})",
+        json!(where_),
+        json!(change.mark),
+        json!(change.note)
+    ));
+    assert_eq!(found, json!(true), "a row for {change:?}");
+    let now = wait_for(app, "the row in view", |now| {
+        now["rows"].as_array().unwrap().iter().any(|row| row["where"] == where_ && row["mark"] == change.mark.as_str() && row["note"] == change.note.as_str())
+    });
+    let row = now["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["where"] == where_ && row["mark"] == change.mark.as_str() && row["note"] == change.note.as_str())
+        .unwrap()
+        .clone();
+    now["ticks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tick| tick["index"] == row["index"])
+        .unwrap()
+        .clone()
+}
+
+fn pressed_at(app: &mut App, index: &Value, pressed: &str) -> Value {
+    wait_for(app, "the tick to change", |now| {
+        now["ticks"].as_array().unwrap().iter().any(|tick| tick["index"] == *index && tick["pressed"] == pressed)
+    })
 }
 
 fn counted(app: &mut App) -> Value {
@@ -410,6 +537,20 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
 
     let spared = planted[1].clone();
     assert_eq!(review["rows"][2]["mark"], spared["text"]);
+    assert_eq!(review["skips"], 0, "a clean-up review has chapter checkboxes, not Skip chapter");
+    let where_of: Vec<String> = before
+        .iter()
+        .map(|chapter| label_at(&contents_before, chapter.ix).1)
+        .collect();
+    let chapter_of: BTreeMap<&str, usize> = where_of.iter().enumerate().map(|(ix, name)| (name.as_str(), ix)).collect();
+    let changes = every_change(&truth, &ready["labels"]);
+    let title_note = "Fix chapter titles";
+    let of_chapter = |ix: usize| changes.iter().filter(|change| change.chapter == ix).count();
+    let first_head = head_named(&review, &where_of[0]).expect("chapter 1 opens with its header");
+    assert_eq!(first_head["checked"], true);
+    assert_eq!(first_head["indeterminate"], false);
+    assert_eq!(first_head["count"], format!("{0} of {0} changes", of_chapter(0)));
+
     for row in [0, 2] {
         let index = review["rows"][row]["index"].clone();
         let tick = review["ticks"]
@@ -420,25 +561,101 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
             .unwrap()
             .clone();
         click_at(&mut app, &tick);
-        wait_for(&mut app, "the row to untick", |now| {
-            now["ticks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|tick| tick["index"] == index && tick["pressed"] == "false")
-        });
+        pressed_at(&mut app, &index, "false");
     }
-    let unticked = state(&mut app);
-    let removed = planted.len() - 1;
-    let fixed = fixes.len() - 1;
-    assert_eq!(
-        unticked["summary"],
-        format!(
-            "{removed} paragraphs will be removed and {fixed} chapter titles fixed, in {} chapters.",
-            touched.len()
-        )
-    );
+    let mut unticked: BTreeSet<Change> = [0, 2]
+        .iter()
+        .map(|row| {
+            let shown = &review["rows"][row];
+            Change {
+                chapter: 0,
+                note: shown["note"].as_str().unwrap().to_owned(),
+                mark: shown["mark"].as_str().unwrap().to_owned(),
+            }
+        })
+        .collect();
+    let some = head_named(&state(&mut app), &where_of[0]).unwrap();
+    assert_eq!(some["checked"], false);
+    assert_eq!(some["indeterminate"], true, "a chapter with some rows unticked shows a mixed checkbox");
+    assert_eq!(some["count"], format!("{} of {} changes", of_chapter(0) - 2, of_chapter(0)));
+    assert_eq!(state(&mut app)["summary"], summary_left(&changes, &unticked, title_note));
+
+    let whole = 2;
+    let head = reveal_head(&mut app, &where_of[whole]);
+    assert_eq!(head["checked"], true);
+    click_at(&mut app, &head);
+    let dropped = wait_for(&mut app, "the chapter to untick", |now| {
+        head_named(now, &where_of[whole]).is_some_and(|head| head["checked"] == false)
+    });
+    let head = head_named(&dropped, &where_of[whole]).unwrap();
+    assert_eq!(head["indeterminate"], false);
+    assert_eq!(head["count"], format!("0 of {} changes", of_chapter(whole)));
+    let in_chapter: Vec<&Value> = dropped["rows"].as_array().unwrap().iter().filter(|row| row["where"] == where_of[whole].as_str()).collect();
+    assert_eq!(in_chapter.len(), of_chapter(whole));
+    assert!(in_chapter.iter().all(|row| row["pressed"] == "false"), "every row of the chapter is unticked");
+    unticked.extend(changes.iter().filter(|change| change.chapter == whole).cloned());
+    assert_eq!(dropped["summary"], summary_left(&changes, &unticked, title_note));
+
+    let heading_of = |ix: usize| {
+        changes
+            .iter()
+            .find(|change| change.chapter == ix && change.note == "Repeated chapter titles")
+            .unwrap()
+            .clone()
+    };
+    let (from, to) = (heading_of(3), heading_of(4));
+    let anchor = tick_of(&mut app, &where_of[3], &from);
+    click_at(&mut app, &anchor);
+    pressed_at(&mut app, &anchor["index"], "false");
+    let target = tick_of(&mut app, &where_of[4], &to);
+    app.click_with(target["x"].as_f64().unwrap(), target["y"].as_f64().unwrap(), MASK_SHIFT);
+    pressed_at(&mut app, &target["index"], "false");
+
+    let swept = app.js("window.__c.sweep()");
+    let swept: Vec<(Change, bool)> = swept
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            let change = Change {
+                chapter: chapter_of[row["where"].as_str().unwrap()],
+                note: row["note"].as_str().unwrap().to_owned(),
+                mark: row["mark"].as_str().unwrap().to_owned(),
+            };
+            (change, row["pressed"] == "true")
+        })
+        .collect();
+    let listed: BTreeSet<Change> = swept.iter().map(|(change, _)| change.clone()).collect();
+    assert_eq!(listed, changes.iter().cloned().collect(), "the review lists every change");
+    let low = swept.iter().position(|(change, _)| *change == from).unwrap();
+    let high = swept.iter().position(|(change, _)| *change == to).unwrap();
+    assert!(high - low >= 2, "the range crosses into the next chapter");
+    unticked.extend(swept[low..=high].iter().map(|(change, _)| change.clone()));
+    let shown_out: BTreeSet<Change> = swept
+        .iter()
+        .filter(|(_, pressed)| !pressed)
+        .map(|(change, _)| change.clone())
+        .collect();
+    assert_eq!(shown_out, unticked, "the shift-click unticks exactly the rows between the two clicks");
+    let unticked_now = state(&mut app);
+    assert_eq!(unticked_now["summary"], summary_left(&changes, &unticked, title_note));
     assert_eq!(fs::read(&book).unwrap(), original, "nothing is written before Clean up");
+
+    let spared_out = |ix: usize, text: &str| unticked.iter().any(|change| change.chapter == ix && change.note != title_note && change.mark == text);
+    let kept_fixes: Vec<&Value> = fixes
+        .iter()
+        .filter(|fix| {
+            unticked.contains(&Change {
+                chapter: fix["chapter"].as_u64().unwrap() as usize,
+                note: title_note.to_owned(),
+                mark: fix["from"].as_str().unwrap().to_owned(),
+            })
+        })
+        .collect();
+    let left: Vec<&Change> = changes.iter().filter(|change| !unticked.contains(*change)).collect();
+    let fixed = left.iter().filter(|change| change.note == title_note).count();
+    let removed = left.len() - fixed;
+    let touched_left: BTreeSet<usize> = left.iter().map(|change| change.chapter).collect();
 
     click_id(&mut app, "replace-apply");
     let done = wait_for(&mut app, "the undo bar", |now| !now["undo"].as_str().unwrap().is_empty());
@@ -446,10 +663,11 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
         done["undo"],
         format!(
             "Removed {removed} paragraphs and fixed {fixed} chapter titles, in {} chapters.",
-            touched.len()
+            touched_left.len()
         )
     );
     assert_eq!(done["cleanHead"], false, "the pane leaves the clean-up preview");
+    assert!(touched.len() > touched_left.len());
 
     let after = chapters(&book);
     let contents_after = contents(&book);
@@ -458,14 +676,14 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
     let fix_of = |ix: usize| {
         fixes
             .iter()
-            .find(|fix| fix["chapter"] == ix && **fix != kept_fix)
+            .find(|fix| fix["chapter"] == ix && !kept_fixes.contains(fix))
     };
     for (ix, (old, new)) in before.iter().zip(&after).enumerate() {
         let fix = fix_of(ix);
         let shift = |text: &str| retitled_away(fix, text);
         let gone: Vec<&str> = planted
             .iter()
-            .filter(|line| line["chapter"] == ix && **line != spared)
+            .filter(|line| line["chapter"] == ix && !spared_out(ix, line["text"].as_str().unwrap()))
             .map(|line| line["text"].as_str().unwrap())
             .collect();
         for text in &gone {
@@ -475,12 +693,12 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
                 "chapter {ix} lost exactly one {text:?}"
             );
         }
-        if spared["chapter"] == ix {
-            let text = spared["text"].as_str().unwrap();
+        for line in planted.iter().filter(|line| line["chapter"] == ix && spared_out(ix, line["text"].as_str().unwrap())) {
+            let text = line["text"].as_str().unwrap();
             assert_eq!(
                 new.text.matches(text).count() + shift(text),
                 old.text.matches(text).count(),
-                "the unticked line stays"
+                "chapter {ix} keeps the unticked {text:?}"
             );
         }
         for kept in truth["clean"]["kept"].as_array().unwrap() {

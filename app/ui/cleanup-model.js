@@ -102,6 +102,12 @@ export function viewOf(state) {
   });
 }
 
+export const ticksIn = (choices, rows) => ({ ticked: rows.filter((row) => !isHitOut(choices, row)).length, total: rows.length });
+
+export const allTicked = ({ ticked, total }) => ticked === total;
+
+export const ticksText = ({ ticked, total }) => `${count(ticked)} of ${plural(total, 'change', 'changes')}`;
+
 export const changesOf = (left) => left.paragraphs + left.titles;
 
 export const canClean = (state, left) => state.phase === 'ready' && changesOf(left) > 0;

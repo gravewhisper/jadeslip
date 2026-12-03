@@ -1,15 +1,15 @@
 import { locateHits, replaceStart, searchCancel, searchNext, searchStart } from './ipc.js';
 import {
-  ROW_HEIGHT, WHOLE_BOOK, WHOLE_RANGE, applyBatch, applyLabel, barText, emptyResults, failResults, filterTo, footerText, inRange, indexFrom, rangeStrip, reanchored, rerunFor, toggled,
-  sameRev, snippetBefore, statusOf, stepIndex, whereOf, windowOf, wireOf,
+  ROW_HEIGHT, WHOLE_BOOK, WHOLE_RANGE, applyBatch, applyLabel, barText, emptyResults, failResults, filterTo, footerText, groupedLayout, inRange, indexFrom, rangeStrip, reanchored, rerunFor, rowSpan, toggled,
+  sameRev, snippetBefore, statusOf, stepIndex, uniformLayout, whereOf, wireOf,
 } from './search-model.js';
 import {
-  canApply, canChange, emptyChoices, exclusionsOf, isChapterOut, isHitOut, noteOf, previewFooter, remaining, summaryText, toggleChapter, toggleHit,
+  canApply, canChange, emptyChoices, exclusionsOf, isChapterOut, isHitOut, noteOf, previewFooter, remaining, setHits, summaryText, toggleChapter, toggleHit,
 } from './replace-model.js';
 import { blockLength, blocksOf, pointsAt } from './textmap.js';
 import { createSearchMemory } from './search-memory.js';
 import {
-  canClean, changesOf, exclusionsOf as cleanExclusions, failedText, headerText, labelOf, previewFooter as cleanFooter, remaining as cleanRemaining, removingText, summaryText as cleanSummary, viewOf,
+  allTicked, canClean, changesOf, exclusionsOf as cleanExclusions, failedText, headerText, labelOf, previewFooter as cleanFooter, remaining as cleanRemaining, removingText, summaryText as cleanSummary, ticksIn, ticksText, viewOf,
 } from './cleanup-model.js';
 import { sameQuery } from './search-memory-model.js';
 
@@ -52,6 +52,20 @@ function buildRow() {
   return { row, where, before, mark, inserted, after, note, tick, skip };
 }
 
+function buildHead() {
+  const root = document.createElement('label');
+  root.className = 'chapter-head';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'chapter-tick';
+  const name = document.createElement('span');
+  name.className = 'chapter-name';
+  const tally = document.createElement('span');
+  tally.className = 'chapter-count';
+  root.append(box, name, tally);
+  return { root, box, name, tally };
+}
+
 function setRowText(slot, { chapter, hit }, note) {
   slot.where.textContent = whereOf(chapter);
   slot.before.data = note.length > 0 ? snippetBefore(hit.before, NOTED_BEFORE_CHARS) : snippetBefore(hit.before);
@@ -64,7 +78,7 @@ function setRowText(slot, { chapter, hit }, note) {
   slot.row.classList.toggle('cleaning', Boolean(hit.rule));
 }
 
-function setRowChoice(slot, row, choices, inPreview) {
+function setRowChoice(slot, row, choices, inPreview, cleaning) {
   const changeable = inPreview && canChange(row.hit);
   const chapterOut = isChapterOut(choices, row);
   const hitOut = isHitOut(choices, row);
@@ -73,7 +87,7 @@ function setRowChoice(slot, row, choices, inPreview) {
   slot.tick.hidden = !changeable;
   slot.tick.disabled = chapterOut;
   slot.tick.setAttribute('aria-pressed', String(!hitOut && !chapterOut));
-  slot.skip.hidden = !inPreview;
+  slot.skip.hidden = !inPreview || cleaning;
   slot.skip.textContent = chapterOut ? 'Keep chapter' : 'Skip chapter';
   slot.skip.setAttribute('aria-pressed', String(chapterOut));
 }
@@ -158,7 +172,9 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
   let recordOnEnd = false;
   let usedWhilePending = false;
   let cleaning = null;
+  let anchor = null;
   const slots = [];
+  const heads = [];
 
   const currentQuery = () => ({ text: input.value, regex: regexMode, matchCase: matchCase() });
   const inPreview = () => cleaning !== null || (replaceOpen && previewId === currentId);
@@ -171,40 +187,78 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
   function leaveCleaning() {
     if (!cleaning) return;
     cleaning = null;
+    anchor = null;
+    for (const head of heads) head.root.remove();
+    heads.length = 0;
     forgetRows();
   }
 
-  function renderList() {
-    const { first, end } = windowOf(list.scrollTop, list.clientHeight, results.shown.length);
-    while (slots.length < end - first) {
+  const layoutNow = () => cleaning?.layout ?? uniformLayout(results.shown.length);
+
+  function placeRow(at, index, top) {
+    if (at === slots.length) {
       const slot = buildRow();
       spacer.append(slot.row, slot.tick, slot.skip);
       slots.push(slot);
     }
-    slots.forEach((slot, at) => {
-      const index = first + at;
-      if (index >= end) {
-        slot.row.hidden = true;
-        slot.tick.hidden = true;
-        slot.skip.hidden = true;
-        slot.index = -1;
-        return;
+    const slot = slots[at];
+    slot.row.hidden = false;
+    slot.row.style.top = top;
+    slot.tick.style.top = top;
+    slot.skip.style.top = top;
+    slot.row.dataset.index = String(index);
+    slot.tick.dataset.index = String(index);
+    slot.skip.dataset.index = String(index);
+    if (slot.index !== index) {
+      slot.index = index;
+      setRowText(slot, results.shown[index], noteFor(results.shown[index].hit));
+    }
+    slot.row.classList.toggle('current', index === current);
+    setRowChoice(slot, results.shown[index], choices, inPreview(), cleaning !== null);
+  }
+
+  function hideRow(slot) {
+    slot.row.hidden = true;
+    slot.tick.hidden = true;
+    slot.skip.hidden = true;
+    slot.index = -1;
+  }
+
+  function placeHead(at, item, itemAt, top) {
+    if (at === heads.length) {
+      const head = buildHead();
+      spacer.append(head.root);
+      heads.push(head);
+    }
+    const head = heads[at];
+    const ticks = ticksIn(choices, results.shown.slice(item.first, item.end));
+    head.root.hidden = false;
+    head.root.style.top = top;
+    head.box.dataset.item = String(itemAt);
+    head.box.checked = allTicked(ticks);
+    head.box.indeterminate = ticks.ticked > 0 && !allTicked(ticks);
+    head.name.textContent = whereOf(item.chapter);
+    head.tally.textContent = ticksText(ticks);
+  }
+
+  function renderList() {
+    const layout = layoutNow();
+    const { first, end } = layout.windowOf(list.scrollTop, list.clientHeight);
+    let rowsUsed = 0;
+    let headsUsed = 0;
+    for (let at = first; at < end; at += 1) {
+      const item = layout.itemAt(at);
+      const top = `${layout.topOf(at)}px`;
+      if (item.kind === 'chapter') {
+        placeHead(headsUsed, item, at, top);
+        headsUsed += 1;
+      } else {
+        placeRow(rowsUsed, item.index, top);
+        rowsUsed += 1;
       }
-      slot.row.hidden = false;
-      const top = `${index * ROW_HEIGHT}px`;
-      slot.row.style.top = top;
-      slot.tick.style.top = top;
-      slot.skip.style.top = top;
-      slot.row.dataset.index = String(index);
-      slot.tick.dataset.index = String(index);
-      slot.skip.dataset.index = String(index);
-      if (slot.index !== index) {
-        slot.index = index;
-        setRowText(slot, results.shown[index], noteFor(results.shown[index].hit));
-      }
-      slot.row.classList.toggle('current', index === current);
-      setRowChoice(slot, results.shown[index], choices, inPreview());
-    });
+    }
+    for (const slot of slots.slice(rowsUsed)) hideRow(slot);
+    for (const head of heads.slice(headsUsed)) head.root.hidden = true;
   }
 
   function render() {
@@ -220,7 +274,7 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
     renderReplace();
     footer.textContent = footerOf();
     where.textContent = barText(results, current);
-    spacer.style.height = `${results.shown.length * ROW_HEIGHT}px`;
+    spacer.style.height = `${layoutNow().height}px`;
     renderList();
   }
 
@@ -541,7 +595,8 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
   }
 
   function keepRowInView() {
-    const top = current * ROW_HEIGHT;
+    const layout = layoutNow();
+    const top = layout.topOf(layout.itemOfRow(current));
     if (top < list.scrollTop) list.scrollTop = top;
     else if (top + ROW_HEIGHT > list.scrollTop + list.clientHeight) list.scrollTop = top + ROW_HEIGHT - list.clientHeight;
   }
@@ -600,7 +655,24 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
     land(next);
   }
 
+  function onCleanTick(event) {
+    const tick = event.target.closest?.('.row-tick, .chapter-tick');
+    if (!tick) return;
+    const { layout } = cleaning;
+    const at = tick.classList.contains('chapter-tick') ? Number(tick.dataset.item) : layout.itemOfRow(Number(tick.dataset.index));
+    const own = rowSpan(layout, at, at);
+    const on = !allTicked(ticksIn(choices, results.shown.slice(own.first, own.end)));
+    const span = event.shiftKey && anchor !== null ? rowSpan(layout, anchor, at) : own;
+    setHits(choices, results.shown.slice(span.first, span.end), on);
+    anchor = at;
+    render();
+  }
+
   function onChoiceClick(event) {
+    if (cleaning) {
+      onCleanTick(event);
+      return;
+    }
     const button = event.target.closest?.('.row-tick, .row-skip');
     if (!button) return;
     const row = results.shown[Number(button.dataset.index)];
@@ -670,13 +742,14 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
     memory.closeForm();
     cancelRunning();
     leaveCleaning();
-    cleaning = shown;
     input.value = '';
     replaceOpen = false;
     fixRequest = null;
     applyNote = '';
     lastRun = null;
     results = viewOf(shown.state);
+    cleaning = { ...shown, layout: groupedLayout(results.shown) };
+    anchor = null;
     choices = emptyChoices();
     current = null;
     queuedStep = 0;

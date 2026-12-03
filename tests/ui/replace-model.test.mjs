@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { applyBatch, emptyResults } from '../../app/ui/search-model.js';
 import {
-  canApply, canChange, emptyChoices, exclusionsOf, noteOf, offerDialog, offerText, previewFooter, progressText, remaining, summaryText, toggleChapter, toggleHit,
+  canApply, canChange, emptyChoices, exclusionsOf, isHitOut, noteOf, offerDialog, offerText, previewFooter, progressText, remaining, setHits, summaryText, toggleChapter, toggleHit,
 } from '../../app/ui/replace-model.js';
 
 const hit = (extra = {}) => ({ range: { start: 0, end: 3 }, before: '', matched: 'the', after: '', replaced: 'new', spans_tags: false, crosses_block: false, same: false, ...extra });
@@ -93,4 +93,15 @@ test('copy reads right for one and for many', () => {
   assert.equal(progressText({ done: 0, total: 0 }), 'Backing up your original.');
   assert.equal(progressText({ done: 2, total: 5 }), '2 of 5 chapters changed.');
   assert.equal(progressText({ done: 5, total: 5 }), 'Finishing the save.');
+});
+
+test('setting rows ticks or unticks each one, whatever it was before', () => {
+  const results = loaded();
+  const choices = emptyChoices();
+  toggleHit(choices, results.rows[1]);
+  setHits(choices, results.rows.slice(0, 3), false);
+  assert.deepEqual(results.rows.map((row) => isHitOut(choices, row)), [true, true, true, false, false]);
+  setHits(choices, results.rows.slice(1, 4), true);
+  assert.deepEqual(results.rows.map((row) => isHitOut(choices, row)), [true, false, false, false, false]);
+  assert.deepEqual(exclusionsOf(choices), [{ kind: 'hit', chapter: 0, ordinal: 0 }]);
 });

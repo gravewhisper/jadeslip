@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MAX_RESULTS, NO_PLACE, ROW_HEIGHT, WHOLE_BOOK, WHOLE_RANGE, applyBatch, applyLabel, barText, emptyResults, failResults, filterTo, footerText, inRange, indexFrom, rangeOf, rangeStrip, reanchored, toggled,
-  rerunFor, sameRev, snippetBefore, statusOf, stepIndex, whereOf, windowOf, wireOf,
+  HEADER_HEIGHT, MAX_RESULTS, NO_PLACE, ROW_HEIGHT, WHOLE_BOOK, WHOLE_RANGE, applyBatch, applyLabel, barText, emptyResults, failResults, filterTo, footerText, inRange, indexFrom, rangeOf, rangeStrip, reanchored, toggled,
+  groupedLayout, rerunFor, rowSpan, sameRev, snippetBefore, statusOf, stepIndex, uniformLayout, whereOf, windowOf, wireOf,
 } from '../../app/ui/search-model.js';
 
 const hit = (start) => ({ range: { start, end: start + 3 }, before: 'b', matched: 'the', after: 'a', replaced: null, spans_tags: false });
@@ -318,4 +318,52 @@ test('placeholder and apply label name each range, and the status counts the who
     assert.equal(statusOf(results).scanned, '1,204 of 2,008 chapters searched', kind);
     assert.equal(applyLabel(range), apply, kind);
   }
+});
+
+test('the uniform layout is the fixed-height list a search streams into', () => {
+  const layout = uniformLayout(100000);
+  assert.equal(layout.height, 100000 * ROW_HEIGHT);
+  assert.equal(layout.topOf(70), 70 * ROW_HEIGHT);
+  assert.equal(layout.itemOfRow(70), 70);
+  assert.deepEqual(layout.itemAt(70), { kind: 'change', index: 70 });
+  assert.deepEqual(layout.windowOf(ROW_HEIGHT * 50 + 7, 600), windowOf(ROW_HEIGHT * 50 + 7, 600, 100000));
+});
+
+function grouped(sizes) {
+  const results = emptyResults('running');
+  applyBatch(results, batch(sizes.map((size, ix) => group(ix * 2, size))));
+  return { rows: results.shown, layout: groupedLayout(results.shown) };
+}
+
+test('the grouped layout puts one chapter header before each chapter of rows', () => {
+  const { layout } = grouped([2, 1, 3]);
+  const kinds = Array.from({ length: 9 }, (_, at) => layout.itemAt(at)).map((item) => (item.kind === 'chapter' ? `c${item.chapter.ix}:${item.first}-${item.end}` : item.index));
+  assert.deepEqual(kinds, ['c0:0-2', 0, 1, 'c2:2-3', 2, 'c4:3-6', 3, 4, 5]);
+  assert.equal(layout.height, 3 * HEADER_HEIGHT + 6 * ROW_HEIGHT);
+  assert.equal(layout.topOf(4), 2 * HEADER_HEIGHT + 2 * ROW_HEIGHT);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(layout.itemOfRow), [1, 2, 4, 6, 7, 8]);
+});
+
+test('the grouped window covers the view at any scroll and never leaves the list', () => {
+  const sizes = Array.from({ length: 4000 }, (_, at) => 1 + (at % 5));
+  const { layout } = grouped(sizes);
+  const items = sizes.length + sizes.reduce((sum, size) => sum + size, 0);
+  for (const top of [0, 1, HEADER_HEIGHT, 12345, layout.height / 2, layout.height - 600]) {
+    const { first, end } = layout.windowOf(top, 600);
+    assert.ok(layout.topOf(first) <= top);
+    assert.ok(end === items || layout.topOf(end) >= top + 600);
+    assert.ok(end - first < 30);
+  }
+  assert.deepEqual(groupedLayout([]).windowOf(0, 600), { first: 0, end: 0 });
+  assert.equal(layout.windowOf(layout.height * 2, 600).end, items);
+});
+
+test('a span runs from one item to another, a chapter header covering its own rows', () => {
+  const { layout } = grouped([2, 1, 3]);
+  assert.deepEqual(rowSpan(layout, 2, 2), { first: 1, end: 2 });
+  assert.deepEqual(rowSpan(layout, 3, 3), { first: 2, end: 3 });
+  assert.deepEqual(rowSpan(layout, 1, 7), { first: 0, end: 5 });
+  assert.deepEqual(rowSpan(layout, 7, 1), { first: 0, end: 5 });
+  assert.deepEqual(rowSpan(layout, 2, 5), { first: 1, end: 6 });
+  assert.deepEqual(rowSpan(layout, 0, 0), { first: 0, end: 2 });
 });

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyChoices, toggleChapter, toggleHit } from '../../app/ui/replace-model.js';
+import { emptyChoices, setHits, toggleChapter, toggleHit } from '../../app/ui/replace-model.js';
 import {
-  canClean, countingState, doneText, removingText, exclusionsOf, failState, failedText, STALE, headerText, previewFooter, remaining, ruleCountText, statusText, summaryText, takeBatch, toggleRule, viewOf,
+  allTicked, canClean, countingState, ticksIn, ticksText, doneText, removingText, exclusionsOf, failState, failedText, STALE, headerText, previewFooter, remaining, ruleCountText, statusText, summaryText, takeBatch, toggleRule, viewOf,
 } from '../../app/ui/cleanup-model.js';
 
 const SPECS = [
@@ -199,4 +199,20 @@ test('the result names the titles it fixed', () => {
   assert.equal(doneText({ changes: 62, titles: 39, chapters: 45 }), 'Removed 62 paragraphs and fixed 39 chapter titles, in 45 chapters.');
   assert.equal(doneText({ changes: 0, titles: 1, chapters: 1 }), 'Fixed 1 chapter title.');
   assert.equal(doneText({ changes: 3, titles: 0, chapters: 2 }), 'Removed 3 paragraphs from 2 chapters.');
+});
+
+test('a chapter counts its ticked changes and is all, some or none ticked', () => {
+  const state = counted();
+  const rows = viewOf(state).byChapter.get(0);
+  const choices = emptyChoices();
+  assert.equal(ticksText(ticksIn(choices, rows)), '3 of 3 changes');
+  assert.equal(allTicked(ticksIn(choices, rows)), true);
+  toggleHit(choices, rows[1]);
+  assert.deepEqual(ticksIn(choices, rows), { ticked: 2, total: 3 });
+  assert.equal(ticksText(ticksIn(choices, rows)), '2 of 3 changes');
+  assert.equal(allTicked(ticksIn(choices, rows)), false);
+  setHits(choices, rows, false);
+  assert.equal(ticksText(ticksIn(choices, rows)), '0 of 3 changes');
+  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 0, chapters: 2 });
+  assert.equal(ticksText(ticksIn(choices, rows.slice(0, 1))), '0 of 1 change');
 });

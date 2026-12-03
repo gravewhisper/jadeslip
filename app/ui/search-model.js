@@ -2,6 +2,7 @@ import { chapterNumberOf, placeName, positionText } from './chapter-number.js';
 
 export const MAX_RESULTS = 100000;
 export const ROW_HEIGHT = 84;
+export const HEADER_HEIGHT = 40;
 const OVERSCAN = 4;
 const BEFORE_CHARS = 36;
 const NO_MATCHES = 'No matches.';
@@ -258,6 +259,66 @@ export function windowOf(scrollTop, viewport, rows) {
   const first = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
   const end = Math.min(rows, Math.ceil((scrollTop + viewport) / ROW_HEIGHT) + OVERSCAN);
   return { first, end: Math.max(first, end) };
+}
+
+export function uniformLayout(rows) {
+  return {
+    height: rows * ROW_HEIGHT,
+    itemAt: (at) => ({ kind: 'change', index: at }),
+    topOf: (at) => at * ROW_HEIGHT,
+    itemOfRow: (index) => index,
+    windowOf: (scrollTop, viewport) => windowOf(scrollTop, viewport, rows),
+  };
+}
+
+function itemAtY(tops, y) {
+  let low = 0;
+  let high = tops.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (tops[middle] <= y) low = middle + 1;
+    else high = middle;
+  }
+  return Math.max(0, low - 1);
+}
+
+export function groupedLayout(rows) {
+  const items = [];
+  const tops = [];
+  const itemOfRow = [];
+  let height = 0;
+  let head = null;
+  const place = (item, size) => {
+    items.push(item);
+    tops.push(height);
+    height += size;
+  };
+  rows.forEach((row, index) => {
+    if (head?.chapter.ix !== row.chapter.ix) {
+      head = { kind: 'chapter', chapter: row.chapter, first: index, end: index };
+      place(head, HEADER_HEIGHT);
+    }
+    head.end = index + 1;
+    itemOfRow.push(items.length);
+    place({ kind: 'change', index }, ROW_HEIGHT);
+  });
+  return {
+    height,
+    itemAt: (at) => items[at],
+    topOf: (at) => tops[at],
+    itemOfRow: (index) => itemOfRow[index],
+    windowOf: (scrollTop, viewport) => {
+      const first = Math.max(0, itemAtY(tops, scrollTop) - OVERSCAN);
+      const end = Math.min(items.length, itemAtY(tops, scrollTop + viewport) + 1 + OVERSCAN);
+      return { first, end };
+    },
+  };
+}
+
+export function rowSpan(layout, from, to) {
+  const low = layout.itemAt(Math.min(from, to));
+  const high = layout.itemAt(Math.max(from, to));
+  return { first: low.kind === 'chapter' ? low.first : low.index, end: high.kind === 'chapter' ? high.end : high.index + 1 };
 }
 
 export const sameRev = (a, b) => a.crc32 === b.crc32 && a.inflated_len === b.inflated_len;

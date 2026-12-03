@@ -159,6 +159,10 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline
 .row-tick{left:var(--s2);width:var(--h-compact);margin-top:var(--s2)}
 .row-skip{right:var(--s2);width:84px;margin-top:var(--s2);color:var(--muted)}
 .row-tick[aria-pressed="false"]{color:transparent}
+.chapter-head{position:absolute;left:0;right:0;display:flex;align-items:center;gap:var(--s2);height:40px;padding:0 var(--s3) 0 var(--s2);border-top:1px solid var(--line);font-size:var(--fs-secondary);cursor:pointer}
+.chapter-head input{flex:none;width:16px;height:16px;margin:0 calc((var(--h-compact) - 16px) / 2);accent-color:var(--accent);cursor:pointer}
+.chapter-name{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;unicode-bidi:isolate}
+.chapter-count{flex:none;color:var(--muted);font-size:var(--fs-caption);font-variant-numeric:tabular-nums}
 .toclist{padding:0;position:relative;contain:strict}
 .row{position:absolute;left:0;right:0;top:0;display:flex;text-align:left;gap:var(--s3);height:40px;align-items:center;padding:0 var(--s3);border-radius:var(--r-control)}
 .row:hover{background:var(--raise)}

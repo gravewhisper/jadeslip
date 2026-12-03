@@ -17,6 +17,14 @@ export function toggleHit(choices, row) {
   if (!choices.hits.delete(key)) choices.hits.add(key);
 }
 
+export function setHits(choices, rows, on) {
+  for (const row of rows) {
+    const key = hitKey(row.chapter.ix, row.ordinal);
+    if (on) choices.hits.delete(key);
+    else choices.hits.add(key);
+  }
+}
+
 export function toggleChapter(choices, row) {
   const { ix } = row.chapter;
   if (!choices.chapters.delete(ix)) choices.chapters.add(ix);
