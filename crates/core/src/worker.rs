@@ -28,7 +28,11 @@ const START_FAILED: &str = "Regex search could not start, so nothing was searche
 
 pub trait PatternEngine {
     type Compiled;
-    fn compile(pattern: &str, case: Case) -> Result<Self::Compiled, String>;
+    fn compile(
+        pattern: &str,
+        case: Case,
+        backtrack_limit: Option<usize>,
+    ) -> Result<Self::Compiled, String>;
     fn check_template(compiled: &Self::Compiled, template: &str) -> Result<(), String>;
     fn matches(
         compiled: &Self::Compiled,
@@ -245,7 +249,7 @@ fn worker_main<E: PatternEngine>() -> Option<()> {
                 case,
                 limits,
                 book,
-            } => match E::compile(&pattern, case) {
+            } => match E::compile(&pattern, case, None) {
                 Ok(ready) => {
                     let file = unsafe { adopt_book(book) };
                     reader = Some(Reader::open(file, limits).ok()?);

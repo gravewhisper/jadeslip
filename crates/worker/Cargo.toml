@@ -12,8 +12,7 @@ name = "jadeslip-worker"
 path = "src/main.rs"
 
 [dependencies]
-fancy-regex = "0.20"
-jadeslip-core = { path = "../core" }
+jadeslip-core = { path = "../core", features = ["fancy-engine"] }
 
 [dev-dependencies]
 libc = "0.2"

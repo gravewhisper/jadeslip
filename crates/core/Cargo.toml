@@ -10,11 +10,15 @@ homepage.workspace = true
 [lib]
 path = "src/lib.rs"
 
+[features]
+fancy-engine = ["dep:fancy-regex"]
+
 [dependencies]
 crc32fast = "1"
 cssparser = "0.38"
 chardetng = "0.1"
 encoding_rs = "0.8"
+fancy-regex = { version = "0.20", optional = true }
 libc = "0.2"
 memchr = "2"
 serde = { version = "1", features = ["derive"] }

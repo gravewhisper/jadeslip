@@ -1613,6 +1613,7 @@ dependencies = [
  "crc32fast",
  "cssparser 0.38.0",
  "encoding_rs",
+ "fancy-regex",
  "image",
  "jadeslip-fixtures",
  "libc",
@@ -1658,7 +1659,6 @@ dependencies = [
 name = "jadeslip-worker"
 version = "0.2.1"
 dependencies = [
- "fancy-regex",
  "jadeslip-core",
  "jadeslip-fixtures",
  "libc",

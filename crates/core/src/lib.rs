@@ -16,6 +16,8 @@ mod cover;
 mod css;
 mod edit;
 mod entities;
+#[cfg(feature = "fancy-engine")]
+mod fancy;
 mod history;
 mod library;
 mod manage;
@@ -55,6 +57,8 @@ pub use commit::{
 };
 pub use cover::{CoverFormat, CoverRef, ValidatedImage};
 pub use edit::{AfterBlock, BlockChange, BlockEdits, BlockOrigin, SaveOutcome, SavedChapter};
+#[cfg(feature = "fancy-engine")]
+pub use fancy::FancyEngine;
 pub use history::{DiffKind, DiffPart, PointId, PointKind, Pruned};
 pub use library::{
     AddOutcome, CoverFound, CoverStamp, Library, LibraryConfig, Mark, MarkKind, Migration, Removal,
