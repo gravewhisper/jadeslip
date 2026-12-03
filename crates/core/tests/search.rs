@@ -3,7 +3,8 @@ mod common;
 use common::{SYSTEM_LINES, books, defect_chapter, fixture, scratch, tiny_book, truth};
 use jadeslip_core::{
     BlockChange, BlockEdits, BlockIx, Book, CancelToken, Case, ChapterIx, ChapterRev,
-    DEFAULT_LIMITS, Hit, Query, Reader, SearchEnd, SearchEvent, SearchOptions, SearchScope,
+    DEFAULT_LIMITS, Hit, Query, Reader, RegexRunner, SearchEnd, SearchEvent, SearchOptions,
+    SearchScope,
 };
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -543,7 +544,7 @@ fn regex_without_a_worker_gives_a_readable_failure() {
     let (_, end) = run(&book, &query, &plenty());
     assert!(matches!(end, SearchEnd::Failed(message) if !message.is_empty()));
     let options = SearchOptions {
-        worker_exe: Some("/nonexistent/jadeslip-worker".into()),
+        regex: Some(RegexRunner::Workers("/nonexistent/jadeslip-worker".into())),
         ..plenty()
     };
     let (_, end) = run(&book, &query, &options);

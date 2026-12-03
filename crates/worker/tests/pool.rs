@@ -4,7 +4,7 @@ mod common;
 use common::{fixture, scratch, tiny_book, truth};
 use jadeslip_core::{
     BlockChange, BlockEdits, BlockIx, Book, CancelToken, Case, ChapterIx, DEFAULT_LIMITS, Hit,
-    Query, SearchEnd, SearchEvent, SearchOptions, SearchScope,
+    Query, RegexRunner, SearchEnd, SearchEvent, SearchOptions, SearchScope,
 };
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -24,7 +24,7 @@ fn worker_exe() -> PathBuf {
 fn options() -> SearchOptions {
     SearchOptions {
         max_hits: u32::MAX,
-        worker_exe: Some(worker_exe()),
+        regex: Some(RegexRunner::Workers(worker_exe())),
         book_deadline: Duration::from_secs(120),
         ..SearchOptions::default()
     }

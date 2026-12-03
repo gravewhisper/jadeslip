@@ -76,8 +76,8 @@ pub use replace::{
 };
 pub use sanitize::ChapterKind;
 pub use search::{
-    ByteBudget, CHAPTER_BYTE_BUDGET, Case, ChapterDelay, DEFAULT_MEMORY_CAP, Hit, Query, SearchEnd,
-    SearchEvent, SearchOptions, SearchScope,
+    ByteBudget, CHAPTER_BYTE_BUDGET, Case, ChapterDelay, DEFAULT_MEMORY_CAP, Hit, Query,
+    RegexRunner, SearchEnd, SearchEvent, SearchOptions, SearchScope,
 };
 pub use searches::{SavedSearch, SearchMemory, SearchQuery};
 pub use spell::dictionaries::{

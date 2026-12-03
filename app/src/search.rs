@@ -1,8 +1,8 @@
 use crate::runs::{Previous, Run, Runs};
 use jadeslip_core::{
     AppliedReplace, Book, Case, ChapterRev, CleanRule, Error, FixOffer, Hit, Query, Reader,
-    ReplaceExclusion, ReplacePreview, ReplaceRequest, RuleTally, SearchEnd, SearchEvent,
-    SearchOptions, SearchScope, TouchedChapter,
+    RegexRunner, ReplaceExclusion, ReplacePreview, ReplaceRequest, RuleTally, SearchEnd,
+    SearchEvent, SearchOptions, SearchScope, TouchedChapter,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
@@ -243,12 +243,12 @@ fn titles_of(reader: &Reader<File>) -> HashMap<u32, String> {
 }
 
 fn options() -> SearchOptions {
-    let worker_exe = std::env::current_exe()
+    let workers = std::env::current_exe()
         .ok()
         .map(|exe| exe.with_file_name(format!("jadeslip-worker{}", std::env::consts::EXE_SUFFIX)));
     SearchOptions {
         max_hits: MAX_HITS,
-        worker_exe,
+        regex: workers.map(RegexRunner::Workers),
         #[cfg(feature = "e2e")]
         delay: crate::e2e::search_delay(),
         ..SearchOptions::default()

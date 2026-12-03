@@ -3,8 +3,8 @@ mod common;
 
 use common::{fixture, scratch, tiny_book, truth};
 use jadeslip_core::{
-    Book, BookKey, CancelToken, Case, DEFAULT_LIMITS, Extracted, Query, Reader, ReplaceRequest,
-    RevertTarget, SearchOptions, SearchScope,
+    Book, BookKey, CancelToken, Case, DEFAULT_LIMITS, Extracted, Query, Reader, RegexRunner,
+    ReplaceRequest, RevertTarget, SearchOptions, SearchScope,
 };
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -30,7 +30,9 @@ fn real_books() -> Vec<PathBuf> {
 
 fn options() -> SearchOptions {
     SearchOptions {
-        worker_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_jadeslip-worker"))),
+        regex: Some(RegexRunner::Workers(PathBuf::from(env!(
+            "CARGO_BIN_EXE_jadeslip-worker"
+        )))),
         ..SearchOptions::default()
     }
 }

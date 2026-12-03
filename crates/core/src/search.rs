@@ -131,10 +131,15 @@ pub enum SearchEnd {
 pub type ChapterDelay = Arc<dyn Fn(ChapterIx) -> Duration + Send + Sync>;
 
 #[derive(Clone)]
+pub enum RegexRunner {
+    Workers(PathBuf),
+}
+
+#[derive(Clone)]
 pub struct SearchOptions {
     pub max_hits: u32,
     pub threads: usize,
-    pub worker_exe: Option<PathBuf>,
+    pub regex: Option<RegexRunner>,
     pub chapter_deadline: Duration,
     pub book_deadline: Duration,
     pub memory_cap: u64,
@@ -147,7 +152,7 @@ impl Default for SearchOptions {
             max_hits: 100_000,
             threads: std::thread::available_parallelism()
                 .map_or(1, |count| count.get().saturating_sub(2).max(1)),
-            worker_exe: None,
+            regex: None,
             chapter_deadline: Duration::from_millis(250),
             book_deadline: Duration::from_secs(5),
             memory_cap: DEFAULT_MEMORY_CAP,
@@ -737,7 +742,10 @@ pub(crate) fn run_search(
             Ok(regex) => start_literal(&run, regex),
             Err(message) => return SearchEnd::BadPattern(message),
         },
-        Query::Regex { pattern, case } => worker::start_pool(&run, pattern.clone(), *case),
+        Query::Regex { pattern, case } => match &options.regex {
+            Some(RegexRunner::Workers(exe)) => worker::start_pool(&run, exe, pattern, *case),
+            None => run.end_early(SearchEnd::Failed(worker::START_FAILED.to_owned())),
+        },
         Query::Clean { rules } if rules.is_empty() => return SearchEnd::Done,
         Query::Clean { rules } => start_clean(&run, &Arc::new(rules.clone())),
     }

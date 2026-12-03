@@ -1,6 +1,6 @@
 use jadeslip_core::{
     Book, CHAPTER_BYTE_BUDGET, CancelToken, Case, DEFAULT_LIMITS, Extracted, Query, Reader,
-    SearchEnd, SearchEvent, SearchOptions, SearchScope,
+    RegexRunner, SearchEnd, SearchEvent, SearchOptions, SearchScope,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -122,7 +122,7 @@ fn main() {
     let defaults = SearchOptions::default();
     let options = SearchOptions {
         max_hits: u32::MAX,
-        worker_exe: Some(worker),
+        regex: Some(RegexRunner::Workers(worker)),
         threads: if threads == 0 {
             defaults.threads
         } else {

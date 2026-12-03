@@ -1,7 +1,7 @@
 use serde_json::Value;
 use jadeslip_core::{
-    Book, CancelToken, Case, DEFAULT_LIMITS, Query, SearchEnd, SearchEvent, SearchOptions,
-    SearchScope,
+    Book, CancelToken, Case, DEFAULT_LIMITS, Query, RegexRunner, SearchEnd, SearchEvent,
+    SearchOptions, SearchScope,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -32,7 +32,9 @@ fn counted(book: &Book, query: &Query) -> (BTreeMap<u32, u64>, SearchEnd, u32) {
     let mut unreadable = 0;
     let options = SearchOptions {
         max_hits: u32::MAX,
-        worker_exe: Some(env!("CARGO_BIN_EXE_jadeslip-worker").into()),
+        regex: Some(RegexRunner::Workers(
+            env!("CARGO_BIN_EXE_jadeslip-worker").into(),
+        )),
         ..SearchOptions::default()
     };
     let end = book.search(

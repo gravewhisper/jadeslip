@@ -1,6 +1,6 @@
 use jadeslip_core::{
     Book, BookKey, CancelToken, Case, ChapterIx, DEFAULT_LIMITS, EntryName, Extracted, NewEntry,
-    Query, Reader, ReplaceRequest, SearchOptions, SearchScope,
+    Query, Reader, RegexRunner, ReplaceRequest, SearchOptions, SearchScope,
 };
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -107,7 +107,7 @@ fn options() -> SearchOptions {
         .join("jadeslip-worker");
     assert!(worker.exists(), "build the worker first");
     SearchOptions {
-        worker_exe: Some(worker),
+        regex: Some(RegexRunner::Workers(worker)),
         ..SearchOptions::default()
     }
 }

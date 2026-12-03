@@ -24,7 +24,7 @@ const MAX_FRAME_BYTES: u64 = 8 << 20;
 const FLUSH_HITS: usize = 256;
 const FLUSH_AFTER: Duration = Duration::from_millis(20);
 const MAX_REPLACED_BYTES: usize = 1 << 20;
-const START_FAILED: &str = "Regex search could not start, so nothing was searched.";
+pub(crate) const START_FAILED: &str = "Regex search could not start, so nothing was searched.";
 
 pub trait PatternEngine {
     type Compiled;
@@ -749,11 +749,7 @@ fn supervise(run: &Run, pattern: &Pattern, mut worker: Option<Worker>) {
     }
 }
 
-pub(crate) fn start_pool(run: &Arc<Run>, pattern: String, case: Case) {
-    let Some(exe) = run.options.worker_exe.clone() else {
-        run.end_early(SearchEnd::Failed(START_FAILED.to_owned()));
-        return;
-    };
+pub(crate) fn start_pool(run: &Arc<Run>, exe: &Path, pattern: &str, case: Case) {
     let pattern = Arc::new(Pattern {
         exe: exe.into(),
         text: pattern.into(),

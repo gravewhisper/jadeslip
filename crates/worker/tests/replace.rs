@@ -4,7 +4,8 @@ mod common;
 use common::{scratch, tiny_book};
 use jadeslip_core::{
     AppliedReplace, Book, CancelToken, Case, ChapterIx, DEFAULT_LIMITS, Error, Extracted, Query,
-    ReplaceExclusion, ReplacePreview, ReplaceRequest, SearchEvent, SearchOptions, SearchScope,
+    RegexRunner, ReplaceExclusion, ReplacePreview, ReplaceRequest, SearchEvent, SearchOptions,
+    SearchScope,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -15,7 +16,9 @@ const QUADRATIC: &str = "(?s)(?=.*QQQ)x";
 fn options() -> SearchOptions {
     SearchOptions {
         threads: 3,
-        worker_exe: Some(PathBuf::from(env!("CARGO_BIN_EXE_jadeslip-worker"))),
+        regex: Some(RegexRunner::Workers(PathBuf::from(env!(
+            "CARGO_BIN_EXE_jadeslip-worker"
+        )))),
         ..SearchOptions::default()
     }
 }
@@ -218,7 +221,7 @@ fn no_worker_means_a_readable_refusal_and_nothing_written() {
     let shown = preview(&opened.book, &regex("aa", "zz")).unwrap();
     let before = fs::read(&opened.path).unwrap();
     let none = SearchOptions {
-        worker_exe: None,
+        regex: None,
         ..options()
     };
     let attempt =
