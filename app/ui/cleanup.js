@@ -3,14 +3,14 @@ import { emptyChoices } from './replace-model.js';
 import { WHOLE_BOOK } from './search-model.js';
 import { reshapingRun } from './revert.js';
 import {
-  ALREADY, INTRO, NEWER_SAVE, UNDONE, canClean, changesOf, removingText, countingState, doneText, exclusionsOf, failState, failedText, remaining, ruleCountText, statusText, summaryText, takeBatch, toggleRule,
+  ALREADY, INTRO, NEWER_SAVE, UNDONE, canClean, countingState, doneText, failState, remaining, ruleCountText, statusText, summaryText, takeBatch, toggleRule,
 } from './cleanup-model.js';
 
 const element = (id) => document.getElementById(id);
 
 const newest = (points) => points[0] ?? null;
 
-export function createCleanup({ requestWhole, applyRun, review, undoBar, shownIx, bookReshaped, landOn, refreshPosition, showToast, afterChange, refocus, allowed }) {
+export function createCleanup({ requestWhole, review, undoBar, shownIx, bookReshaped, landOn, refreshPosition, showToast, afterChange, refocus, allowed }) {
   const scrim = element('cleanup-dialog');
   const rulesBox = element('cleanup-rules');
   const progress = element('cleanup-progress');
@@ -18,7 +18,6 @@ export function createCleanup({ requestWhole, applyRun, review, undoBar, shownIx
   const stop = element('cleanup-stop');
   const cancel = element('cleanup-cancel');
   const show = element('cleanup-show');
-  const apply = element('cleanup-apply');
   const reshape = reshapingRun({ requestWhole, bookReshaped, landOn, refreshPosition, showToast, afterChange });
   let specs = null;
   let nextId = 0;
@@ -54,8 +53,7 @@ export function createCleanup({ requestWhole, applyRun, review, undoBar, shownIx
     status.textContent = state.phase === 'ready' && statusText(state) === '' ? summaryText(left) : statusText(state);
     stop.hidden = state.phase !== 'counting';
     progress.classList.toggle('counting', state.phase === 'counting');
-    show.disabled = state.phase !== 'ready' || changesOf(left) === 0;
-    apply.disabled = !canClean(state, left);
+    show.disabled = !canClean(state, left);
   }
 
   async function count(entry) {
@@ -131,21 +129,7 @@ export function createCleanup({ requestWhole, applyRun, review, undoBar, shownIx
     if (point) undoBar.show(doneText(end), () => undoTo(point));
   }
 
-  function cleanNow() {
-    const entry = state;
-    const choices = emptyChoices();
-    const left = remaining(entry, choices);
-    const exclude = exclusionsOf(entry, choices);
-    state = null;
-    hide();
-    return requestWhole(async () => {
-      const end = await applyRun('clean', entry.previewId, exclude, changesOf(left), { heading: removingText(left), quiet: true });
-      if (end.kind === 'failed') showToast(failedText(end));
-      return end.kind === 'done' ? { ...end, after: () => offerUndo(end) } : end;
-    });
-  }
-
-  function showMatches() {
+  function reviewChanges() {
     const entry = state;
     state = null;
     hide();
@@ -160,8 +144,7 @@ export function createCleanup({ requestWhole, applyRun, review, undoBar, shownIx
   });
   stop.addEventListener('click', stopCounting);
   cancel.addEventListener('click', close);
-  show.addEventListener('click', showMatches);
-  apply.addEventListener('click', () => void cleanNow());
+  show.addEventListener('click', reviewChanges);
 
   return {
     open,

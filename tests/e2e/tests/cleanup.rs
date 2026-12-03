@@ -37,7 +37,8 @@ const INSTALL: &str = r"(()=>{
       status: element('cleanup-status').textContent,
       stopShown: !element('cleanup-stop').hidden,
       showEnabled: !element('cleanup-show').disabled,
-      cleanEnabled: !element('cleanup-apply').disabled,
+      showLabel: element('cleanup-show').textContent,
+      directApply: element('cleanup-apply') !== null,
       paneOpen: shown('search-pane'),
       cleanHead: shown('clean-head'),
       cleanRules: element('clean-rules').textContent,
@@ -216,7 +217,7 @@ fn status_for(planted: &[&Value], fixes: &[Value]) -> String {
 
 fn counted(app: &mut App) -> Value {
     wait_for(app, "the counts", |now| {
-        now["dialog"] == true && now["cleanEnabled"] == true
+        now["dialog"] == true && now["showEnabled"] == true
     })
 }
 
@@ -365,6 +366,8 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
         .map(|line| line["chapter"].as_u64().unwrap())
         .collect();
     assert_eq!(ready["checked"], json!([true, false, true, true]), "translator notes start unchecked");
+    assert_eq!(ready["showLabel"], "Review changes");
+    assert_eq!(ready["directApply"], false, "the dialog cannot change the book without a review");
     let without_notes: Vec<&Value> = planted.iter().filter(|line| line["rule"] != "notes").collect();
     assert!(without_notes.len() < planted.len());
     assert_eq!(ready["status"], status_for(&without_notes, fixes));
@@ -589,7 +592,7 @@ fn stop_during_counting_leaves_the_book_unchanged() {
         now["dialog"] == true && now["stopShown"] == true
     });
     assert_eq!(counting["counts"], json!(["Counting…", "Counting…", "Counting…", "Counting…"]));
-    assert_eq!(counting["cleanEnabled"], false);
+    assert_eq!(counting["showEnabled"], false);
     assert_eq!(counting["menu"], false);
 
     click_id(&mut app, "cleanup-stop");
@@ -598,7 +601,6 @@ fn stop_during_counting_leaves_the_book_unchanged() {
         stopped["status"],
         "Stopped before every chapter was checked. Nothing was changed."
     );
-    assert_eq!(stopped["cleanEnabled"], false);
     assert_eq!(stopped["showEnabled"], false);
     click_id(&mut app, "cleanup-cancel");
     wait_for(&mut app, "the dialog to close", |now| now["dialog"] == false);
@@ -626,12 +628,19 @@ fn a_shelf_book_is_cleaned_in_its_own_copy_and_the_added_file_stays_as_it_was() 
         std::thread::sleep(Duration::from_millis(20));
     }
     let copy = shelf_copy(&data);
+    let copy_bytes = fs::read(&copy).unwrap();
     let before = chapters(&copy);
     app.js("document.querySelector('#shelf-grid [aria-haspopup=menu]').click()");
     app.js("document.getElementById('menu-clean').click()");
     let ready = counted(&mut app);
     assert_eq!(ready["counts"], json!(expected_counts(&truth)));
-    click_id(&mut app, "cleanup-apply");
+    assert_eq!(ready["directApply"], false);
+    click_id(&mut app, "cleanup-show");
+    wait_for(&mut app, "the review", |now| {
+        now["cleanHead"] == true && now["applyEnabled"] == true && !now["rows"].as_array().unwrap().is_empty()
+    });
+    assert_eq!(fs::read(&copy).unwrap(), copy_bytes, "opening the review writes nothing");
+    click_id(&mut app, "replace-apply");
     let done = wait_for(&mut app, "the undo bar", |now| !now["undo"].as_str().unwrap().is_empty());
     let planted = truth["clean"]["planted"].as_array().unwrap();
     let fixes = truth["clean"]["titles"].as_array().unwrap();

@@ -1425,7 +1425,6 @@ const historyPanel = createHistory({
 
 const cleanup = createCleanup({
   requestWhole: requestWholeBook,
-  applyRun: applier.run,
   review: (shown) => search.reviewClean(shown),
   undoBar,
   shownIx: () => chapter?.ix ?? null,
