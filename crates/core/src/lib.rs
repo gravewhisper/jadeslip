@@ -1,8 +1,8 @@
 mod anchor;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub const BOOK_URL_PREFIX: &str = "jadeslip-book://";
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "android"))]
 pub const BOOK_URL_PREFIX: &str = "http://jadeslip-book.localhost/";
 
 mod backup;
