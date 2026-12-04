@@ -657,7 +657,7 @@ fn the_allocation_cap_really_refuses_and_a_memory_eater_only_loses_its_chapter()
         "eater",
         &[
             "<p>small ab</p>",
-            &format!("<p>{text}</p>"),
+            &format!("<p>{text}Q</p>"),
             "<p>tail ab</p>",
         ],
     );

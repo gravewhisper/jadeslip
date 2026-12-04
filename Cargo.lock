@@ -1659,6 +1659,7 @@ dependencies = [
 name = "jadeslip-worker"
 version = "0.2.1"
 dependencies = [
+ "fancy-regex",
  "jadeslip-core",
  "jadeslip-fixtures",
  "libc",

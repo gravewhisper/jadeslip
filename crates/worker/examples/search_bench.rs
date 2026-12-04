@@ -1,6 +1,7 @@
 use jadeslip_core::{
-    Book, CHAPTER_BYTE_BUDGET, CancelToken, Case, DEFAULT_LIMITS, Extracted, Query, Reader,
-    RegexRunner, SearchEnd, SearchEvent, SearchOptions, SearchScope,
+    Book, CHAPTER_BYTE_BUDGET, CancelToken, Case, DEFAULT_LIMITS, Extracted, FancyEngine,
+    InProcessEngine, Query, Reader, RegexRunner, SearchEnd, SearchEvent, SearchOptions,
+    SearchScope,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -80,7 +81,9 @@ fn phases(path: &PathBuf) {
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = PathBuf::from(args.next().expect("book path"));
-    let mode = args.next().expect("phases, literal, word, fold or regex");
+    let mode = args
+        .next()
+        .expect("phases, literal, word, fold, regex or iregex");
     if mode == "phases" {
         return phases(&path);
     }
@@ -108,6 +111,10 @@ fn main() {
             pattern: text,
             case: Case::Sensitive,
         },
+        "iregex" => Query::Regex {
+            pattern: text,
+            case: Case::Insensitive,
+        },
         _ => panic!("unknown mode"),
     };
     let data = jadeslip_fixtures::scratch::scratch("bench");
@@ -119,10 +126,14 @@ fn main() {
         .and_then(|dir| dir.parent())
         .expect("examples sits inside the profile folder")
         .join("jadeslip-worker");
+    let runner = match args.next().as_deref() {
+        Some("inprocess") => RegexRunner::InProcess(InProcessEngine::new::<FancyEngine>()),
+        _ => RegexRunner::Workers(worker),
+    };
     let defaults = SearchOptions::default();
     let options = SearchOptions {
         max_hits: u32::MAX,
-        regex: Some(RegexRunner::Workers(worker)),
+        regex: Some(runner),
         threads: if threads == 0 {
             defaults.threads
         } else {
