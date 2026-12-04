@@ -159,10 +159,6 @@ const STYLED: &[(&str, &str)] = &[
     ),
     ("own_margin", "p{margin:0;text-indent:2em}"),
     ("hidden_note", "p.note{display:none}"),
-    (
-        "web_page",
-        "body{max-width:12em;padding:3em;line-height:1.7;font-family:monospace}p{margin:0 0 16px;white-space:pre-wrap;text-indent:0}",
-    ),
 ];
 
 fn styled_body(id: &str) -> String {

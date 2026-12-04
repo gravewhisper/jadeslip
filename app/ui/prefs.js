@@ -67,7 +67,7 @@ export function createPrefs({ keepPlace, pages, showToast, onContents, paintCont
   const pop = element('comfort');
   const toggle = element('toggle-comfort');
   const contents = element('toggle-contents');
-  let prefs = { theme: 'dark', customBg: '#1b2430', customInk: '#e3dcc8', fontPx: PRESETS.comfortable.fontPx, contents: true, spelling: true, pages: 'scroll', myText: false, matchCase: false, shelfView: 'grid', shelfSort: 'opened', shelfRecent: true, keepSnapshots: 'forever', ...LAYOUT_START };
+  let prefs = { theme: 'dark', customBg: '#1b2430', customInk: '#e3dcc8', fontPx: PRESETS.comfortable.fontPx, contents: true, spelling: true, pages: 'scroll', matchCase: false, shelfView: 'grid', shelfSort: 'opened', shelfRecent: true, keepSnapshots: 'forever', ...LAYOUT_START };
   const listeners = new Set();
   let look = null;
   let asked = 0;
@@ -118,10 +118,6 @@ export function createPrefs({ keepPlace, pages, showToast, onContents, paintCont
     }
     sheet.style.setProperty('--reading-font', (FONTS[prefs.font] ?? FONTS.literata).family);
     element('layout-font').value = prefs.font;
-    element('book-host').classList.toggle('my-text', prefs.myText);
-    element('book-host').classList.toggle('my-indent', prefs.myText && prefs.indent > 0);
-    element('mytext-book').classList.toggle('on', !prefs.myText);
-    element('mytext-mine').classList.toggle('on', prefs.myText);
     app.classList.toggle('no-contents', !prefs.contents);
     paintContents(prefs.contents);
     element('font-now').textContent = `${prefs.fontPx}px`;
@@ -186,8 +182,6 @@ export function createPrefs({ keepPlace, pages, showToast, onContents, paintCont
   }
   element('layout-font').addEventListener('change', (event) => change({ font: event.target.value }));
   element('layout-reset').addEventListener('click', () => change(LAYOUT_START));
-  element('mytext-book').addEventListener('click', () => change({ myText: false }));
-  element('mytext-mine').addEventListener('click', () => change({ myText: true }));
   const setContents = (shown) => {
     if (shown === prefs.contents) return;
     change({ contents: shown });

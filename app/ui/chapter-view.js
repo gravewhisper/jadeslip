@@ -16,10 +16,6 @@ const BASE_CSS = `
     color: var(--read, var(--ink)) !important; background-color: transparent !important;
   }
   :host(.theme-ink) .ss-book a { color: var(--accent) !important; }
-  :host(.my-text) .ss-body { margin: 0 !important; padding: 0 !important; max-width: none !important; }
-  :host(.my-text) .ss-book :is(.ss-body, div, section, article, main, blockquote, li, p) { font-family: var(--reading-font, inherit) !important; line-height: var(--line-height, 1.6) !important; }
-  :host(.my-text) .ss-book p { margin-top: 0 !important; margin-bottom: var(--para-gap, 0.6em) !important; white-space: normal !important; }
-  :host(.my-text.my-indent) .ss-book p { text-indent: var(--para-indent) !important; }
 }
 :host(.paged) .ss-book img, :host(.paged) .ss-book svg, :host(.paged) .ss-book video { max-height: var(--page-h); object-fit: contain; break-inside: avoid; }
 ::highlight(ss-search) { background-color: var(--mark); }
