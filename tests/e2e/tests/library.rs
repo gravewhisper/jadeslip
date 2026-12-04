@@ -2327,7 +2327,7 @@ fn a_shelf_of_two_hundred_books_scrolls_smoothly() {
                 "write_point": null,
                 "added_at": 1_700_000_000_000_u64 + u64::from(index),
                 "touched_at": 1_700_000_000_000_u64 + u64::from(index) * 3_600_000,
-                "cover": {"file": "x", "found": "absent"},
+                "cover": {"file": "x", "found": "absent", "reader": 1},
             });
             (key, entry)
         })

@@ -108,10 +108,20 @@ pub enum CoverFound {
     Thumbnail,
 }
 
+const COVER_READER: u32 = 1;
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct CoverStamp {
     pub file: String,
     pub found: CoverFound,
+    #[serde(default)]
+    pub reader: u32,
+}
+
+impl CoverStamp {
+    fn stale(&self) -> bool {
+        self.found == CoverFound::Absent && self.reader < COVER_READER
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -695,7 +705,7 @@ impl Library {
     pub fn fill_covers(&self) -> usize {
         self.shelf()
             .into_iter()
-            .filter(|(_, entry)| entry.cover.is_none())
+            .filter(|(_, entry)| entry.cover.as_ref().is_none_or(CoverStamp::stale))
             .filter(|(key, entry)| self.fill_cover(*key, &entry.path).unwrap_or(false))
             .count()
     }
@@ -719,7 +729,7 @@ impl Library {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let current = self.entry(key).and_then(|entry| entry.cover);
-        if current.is_some_and(|cover| cover.file == file) {
+        if current.is_some_and(|cover| cover.file == file && !cover.stale()) {
             return Ok(false);
         }
         let path = self.cover_path(key);
@@ -735,7 +745,11 @@ impl Library {
         };
         self.change(|records| {
             if let Some(entry) = records.get_mut(&key) {
-                entry.cover = Some(CoverStamp { file, found });
+                entry.cover = Some(CoverStamp {
+                    file,
+                    found,
+                    reader: COVER_READER,
+                });
             }
         })?;
         Ok(true)

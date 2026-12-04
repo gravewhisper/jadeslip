@@ -942,6 +942,64 @@ fn filling_reads_only_unstamped_books_that_are_still_there() {
 }
 
 #[test]
+fn a_cover_an_older_reader_missed_is_read_once_more() {
+    let scratch = Scratch::new("old-absent");
+    let path = scratch.copy("cover-epub3", "book.epub");
+    let library = scratch.library();
+    let book = shelved(&library, &path);
+    let key = key_of(&book);
+    assert!(library.update_cover(key, &book.read()).unwrap());
+    drop(library);
+    let file = scratch.data().join(LIBRARY_FILE);
+    let mut root: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let cover = root["books"][key_hex(key)]["cover"].as_object_mut().unwrap();
+    assert!(cover.remove("reader").is_some());
+    cover.insert("found".to_owned(), Value::from("absent"));
+    fs::write(&file, serde_json::to_vec(&root).unwrap()).unwrap();
+
+    let later = scratch.library();
+    assert!(later.update_cover(key, &book.read()).unwrap());
+    assert_eq!(
+        later.entry(key).unwrap().cover.unwrap().found,
+        CoverFound::Thumbnail
+    );
+    assert!(!later.update_cover(key, &book.read()).unwrap());
+}
+
+#[test]
+fn filling_reads_again_only_books_an_older_reader_found_no_cover_in() {
+    let scratch = Scratch::new("fill-old-absent");
+    let covered = scratch.copy("cover-epub3", "covered.epub");
+    let plain = scratch.copy(SOURCE, "plain.epub");
+    let library = scratch.library();
+    let keys: Vec<BookKey> = [&covered, &plain]
+        .iter()
+        .map(|path| library.add_to_shelf(path).unwrap().key)
+        .collect();
+    assert_eq!(library.fill_covers(), 2);
+    drop(library);
+    let file = scratch.data().join(LIBRARY_FILE);
+    let mut root: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    for key in &keys {
+        let cover = root["books"][key_hex(*key)]["cover"].as_object_mut().unwrap();
+        cover.remove("reader");
+        cover.insert("found".to_owned(), Value::from("absent"));
+    }
+    fs::write(&file, serde_json::to_vec(&root).unwrap()).unwrap();
+
+    let later = scratch.library();
+    assert_eq!(later.fill_covers(), 2);
+    let found = |key: BookKey| later.entry(key).unwrap().cover.map(|cover| cover.found);
+    assert_eq!(found(keys[0]), Some(CoverFound::Thumbnail));
+    assert_eq!(found(keys[1]), Some(CoverFound::Absent));
+    assert_eq!(
+        later.fill_covers(),
+        0,
+        "each book is read once more, not on every launch"
+    );
+}
+
+#[test]
 fn a_record_whose_file_now_holds_another_book_gets_no_cover() {
     let scratch = Scratch::new("swapped");
     let path = scratch.copy(SOURCE, "book.epub");
