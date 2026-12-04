@@ -229,6 +229,8 @@ pub struct Prefs {
     pub indent: u16,
     #[serde(default, deserialize_with = "lenient")]
     pub font: ReadingFont,
+    #[serde(default, deserialize_with = "lenient")]
+    pub my_text: bool,
     #[serde(default = "default_shown", deserialize_with = "shown")]
     pub spelling: bool,
     #[serde(default, deserialize_with = "lenient")]
@@ -262,6 +264,7 @@ impl Default for Prefs {
             para_gap: DEFAULT_PARA_GAP,
             indent: 0,
             font: ReadingFont::Literata,
+            my_text: false,
             spelling: true,
             pages: Pages::Scroll,
             match_case: false,
@@ -430,6 +433,7 @@ mod tests {
             para_gap: 40,
             indent: 15,
             font: ReadingFont::Mono,
+            my_text: true,
             spelling: false,
             pages: Pages::Auto,
             match_case: true,

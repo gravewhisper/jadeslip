@@ -2172,6 +2172,60 @@ const CSS_AUDIT: &str = r"(()=>{
   return { h: box.height, w: box.width, left: box.left, shown: chain(p), color: style.color, back: getComputedStyle(body).backgroundColor, margin: style.marginTop + ' ' + style.marginBottom, indent: style.textIndent, link: shadow.querySelector('a') ? getComputedStyle(shadow.querySelector('a')).color : '' };
 })()";
 
+const TEXT_AUDIT: &str = r"(()=>{
+  const shadow = document.getElementById('book-host').shadowRoot;
+  const body = getComputedStyle(shadow.querySelector('.ss-body'));
+  const p = getComputedStyle(shadow.querySelector('p'));
+  return { margin: p.marginTop + ' ' + p.marginBottom, gap: parseFloat(p.marginBottom), indent: p.textIndent, line: parseFloat(p.lineHeight), space: p.whiteSpace, face: p.fontFamily, pad: body.paddingLeft, width: body.maxWidth };
+})()";
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh reader, headless output"]
+fn mine_puts_the_reading_settings_over_a_book_styled_like_a_web_page() {
+    let book = generated_book("reader-css");
+    let reader = Reader::open(File::open(&book).unwrap(), DEFAULT_LIMITS).unwrap();
+    let data = fresh_data("my-text");
+    let mut app = App::launch_with_data(&book, &data);
+    ready(&mut app);
+    go(&mut app, chapter_of(&reader, "web_page"));
+    let own = app.js(TEXT_AUDIT);
+    println!("book's own: {own}");
+    assert_eq!(own["margin"], "0px 16px");
+    assert_eq!(own["space"], "pre-wrap");
+    assert_eq!(own["width"], "216px");
+    assert!(own["face"].as_str().unwrap().contains("monospace"));
+
+    app.js("window.__click('mytext-mine')");
+    let mine = app.js(TEXT_AUDIT);
+    println!("mine: {mine}");
+    assert!(mine["margin"].as_str().unwrap().starts_with("0px "));
+    near(&mine, "gap", 18.0 * 0.6);
+    assert_eq!(mine["indent"], "0px");
+    near(&mine, "line", 18.0 * 1.6);
+    assert_eq!(mine["space"], "normal");
+    assert_eq!(mine["pad"], "0px");
+    assert_eq!(mine["width"], "none");
+    assert!(mine["face"].as_str().unwrap().contains("Literata"));
+    wait_file(&prefs_path(&data), "\"myText\":true");
+
+    go(&mut app, chapter_of(&reader, "own_margin"));
+    assert_eq!(
+        app.js(TEXT_AUDIT)["indent"],
+        "36px",
+        "an indent left at Book's own keeps the book's"
+    );
+    app.js("window.__slide('layout-indent',10)");
+    assert_eq!(app.js(TEXT_AUDIT)["indent"], "18px");
+
+    app.js("window.__click('prefs-mytext-book')");
+    let back = app.js(TEXT_AUDIT);
+    assert_eq!(back["margin"], "0px 0px");
+    assert_eq!(back["indent"], "36px");
+    wait_file(&prefs_path(&data), "\"myText\":false");
+    app.close();
+    let _ = std::fs::remove_dir_all(&data);
+}
+
 fn chapter_of(reader: &Reader, id: &str) -> u64 {
     let row = reader
         .rows()

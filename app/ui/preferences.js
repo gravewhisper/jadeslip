@@ -50,6 +50,8 @@ export function createPreferences({ prefs, showToast, onClosed }) {
       ...THEMES.map((theme) => [`prefs-theme-${theme.value}`, now.theme === theme.value]),
       ['prefs-pages-scroll', now.pages === 'scroll'],
       ['prefs-pages-auto', now.pages === 'auto'],
+      ['prefs-mytext-book', !now.myText],
+      ['prefs-mytext-mine', now.myText],
       ['prefs-spelling-on', now.spelling],
       ['prefs-spelling-off', !now.spelling],
       ...Object.entries(PRESETS).map(([name, values]) => [`prefs-preset-${name}`, isPreset(now, values)]),
@@ -280,6 +282,8 @@ export function createPreferences({ prefs, showToast, onClosed }) {
   element('prefs-font-smaller').addEventListener('click', () => prefs.bumpFont(-1));
   element('prefs-font-larger').addEventListener('click', () => prefs.bumpFont(1));
   fonts.addEventListener('change', () => prefs.change({ font: fonts.value }));
+  element('prefs-mytext-book').addEventListener('click', () => prefs.change({ myText: false }));
+  element('prefs-mytext-mine').addEventListener('click', () => prefs.change({ myText: true }));
   element('prefs-reset-look').addEventListener('click', () => prefs.resetLayout());
   element('prefs-spelling-on').addEventListener('click', () => prefs.setSpelling(true));
   element('prefs-spelling-off').addEventListener('click', () => prefs.setSpelling(false));
