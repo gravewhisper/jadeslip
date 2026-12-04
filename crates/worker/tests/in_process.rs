@@ -1,7 +1,7 @@
 #[path = "../../core/tests/common/mod.rs"]
 mod common;
 
-use common::{scratch, tiny_book};
+use common::{fixture, scratch, tiny_book};
 use jadeslip_core::{
     Book, BookKey, CancelToken, Case, DEFAULT_LIMITS, Error, Extracted, FancyEngine, Hit,
     InProcessEngine, Query, Reader, RegexRunner, ReplacePreview, ReplaceRequest, SearchEnd,
@@ -47,8 +47,24 @@ fn regex(pattern: &str, case: Case) -> Query {
     }
 }
 
-fn real_book(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../fixtures/real/{name}"))
+fn real_books() -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/real");
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+        .unwrap_or_default();
+    paths.retain(|path| path.extension().is_some_and(|ext| ext == "epub"));
+    paths.sort();
+    paths
+}
+
+fn compared_books() -> Vec<PathBuf> {
+    let mut books = vec![fixture("toc-ncx-only")];
+    books.extend(real_books());
+    books
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_stem().unwrap().to_string_lossy().into_owned()
 }
 
 fn open_copy(source: &Path, label: &str) -> (Book, PathBuf) {
@@ -129,8 +145,9 @@ fn in_process_regex_search_finds_the_same_hits_as_the_worker_on_real_books() {
         regex(r"\b(\w+) \1\b", Case::Sensitive),
         regex(r"(?<![a-z])she(?![a-z])", Case::Insensitive),
     ];
-    for name in ["tech_a.epub", "small_a.epub"] {
-        let (book, _) = open_copy(&real_book(name), &format!("real-{name}"));
+    for path in compared_books() {
+        let name = name_of(&path);
+        let (book, _) = open_copy(&path, &format!("search-{name}"));
         for query in &queries {
             let (expected, worker_end) = search(&book, query, &workers(generous()));
             let (found, end) = search(&book, query, &in_process(generous()));
@@ -234,52 +251,57 @@ fn a_bad_template_gives_the_same_message_in_process_as_through_the_worker() {
 
 #[test]
 fn in_process_regex_replace_previews_and_applies_the_same_as_the_worker() {
-    let source = real_book("small_a.epub");
     let requests = [
         replace(r"\b(\w+) \1\b", "$1"),
         replace(r"(?<=[a-z])(the)(?=[a-z])", "[${1}]"),
     ];
-    for (ix, request) in requests.iter().enumerate() {
-        let (by_worker, worker_copy) = open_copy(&source, &format!("apply-worker-{ix}"));
-        let (by_thread, thread_copy) = open_copy(&source, &format!("apply-thread-{ix}"));
-        let worker_options = workers(generous());
-        let thread_options = in_process(generous());
-        let expected = preview(&by_worker, request, &worker_options).unwrap();
-        let shown = preview(&by_thread, request, &thread_options).unwrap();
-        assert!(expected.changes > 0, "{request:?} changes nothing");
-        assert_eq!(expected.limited, 0, "{request:?}");
-        assert_eq!(
-            (shown.matches, shown.changes, shown.chapters, shown.skipped),
-            (
-                expected.matches,
-                expected.changes,
-                expected.chapters,
-                expected.skipped
-            ),
-            "{request:?}"
-        );
-        assert_eq!(
-            (shown.spanning, shown.same, shown.limited, shown.unreadable),
-            (
-                expected.spanning,
-                expected.same,
-                expected.limited,
-                expected.unreadable
-            ),
-            "{request:?}"
-        );
-        assert_eq!(shown.touched, expected.touched, "{request:?}");
-        let cancel = CancelToken::default();
-        let applied_by_worker = by_worker
-            .apply_replace(&expected, &[], &worker_options, &cancel, &mut |_, _| {})
-            .unwrap();
-        let applied = by_thread
-            .apply_replace(&shown, &[], &thread_options, &cancel, &mut |_, _| {})
-            .unwrap();
-        assert_eq!(applied.changes, applied_by_worker.changes, "{request:?}");
-        let before = documents(&source);
-        let after = documents(&thread_copy);
-        assert_ne!(after, before, "{request:?} wrote nothing");
-        assert_eq!(after, documents(&worker_copy), "{request:?}");
+    for source in compared_books() {
+        let name = name_of(&source);
+        for (ix, request) in requests.iter().enumerate() {
+            let (by_worker, worker_copy) = open_copy(&source, &format!("apply-worker-{name}-{ix}"));
+            let (by_thread, thread_copy) = open_copy(&source, &format!("apply-thread-{name}-{ix}"));
+            let worker_options = workers(generous());
+            let thread_options = in_process(generous());
+            let expected = preview(&by_worker, request, &worker_options).unwrap();
+            let shown = preview(&by_thread, request, &thread_options).unwrap();
+            assert!(expected.changes > 0, "{name} {request:?} changes nothing");
+            assert_eq!(expected.limited, 0, "{name} {request:?}");
+            assert_eq!(
+                (shown.matches, shown.changes, shown.chapters, shown.skipped),
+                (
+                    expected.matches,
+                    expected.changes,
+                    expected.chapters,
+                    expected.skipped
+                ),
+                "{name} {request:?}"
+            );
+            assert_eq!(
+                (shown.spanning, shown.same, shown.limited, shown.unreadable),
+                (
+                    expected.spanning,
+                    expected.same,
+                    expected.limited,
+                    expected.unreadable
+                ),
+                "{name} {request:?}"
+            );
+            assert_eq!(shown.touched, expected.touched, "{name} {request:?}");
+            let cancel = CancelToken::default();
+            let applied_by_worker = by_worker
+                .apply_replace(&expected, &[], &worker_options, &cancel, &mut |_, _| {})
+                .unwrap();
+            let applied = by_thread
+                .apply_replace(&shown, &[], &thread_options, &cancel, &mut |_, _| {})
+                .unwrap();
+            assert_eq!(
+                applied.changes, applied_by_worker.changes,
+                "{name} {request:?}"
+            );
+            let before = documents(&source);
+            let after = documents(&thread_copy);
+            assert_ne!(after, before, "{name} {request:?} wrote nothing");
+            assert_eq!(after, documents(&worker_copy), "{name} {request:?}");
+        }
     }
 }
