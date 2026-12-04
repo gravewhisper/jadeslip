@@ -279,14 +279,36 @@ fn a_cover_entry_over_the_cap_is_refused() {
 }
 
 #[test]
-fn corrupt_or_mislabelled_bytes_give_none() {
+fn a_cover_is_read_by_its_bytes_not_its_label() {
+    let png_as_jpeg = book(
+        &[
+            item("image_0", "cover.png", "image/png"),
+            marked("cover-img", "image.jpg", "image/jpeg"),
+        ],
+        Some("cover-img"),
+        &[
+            ("cover.png", png::cover(5, 600, 800)),
+            ("image.jpg", png::cover(5, 600, 800)),
+        ],
+    );
+    assert_eq!(cover_entry(&png_as_jpeg).as_deref(), Some("image.jpg"));
+    assert_eq!(thumbnail_size(&png_as_jpeg), Some((400, 533)));
+
+    let jpeg_as_png = book(
+        &[marked("art", "art.png", "image/png")],
+        None,
+        &[("art.png", jpeg(120, 180))],
+    );
+    assert_eq!(thumbnail_size(&jpeg_as_png), Some((120, 180)));
+}
+
+#[test]
+fn corrupt_bytes_give_none() {
     let mut truncated = jpeg(400, 600);
     truncated.truncate(200);
-    for bytes in [
-        b"not a picture at all".to_vec(),
-        truncated,
-        png::cover(5, 50, 50),
-    ] {
+    let mut gif = b"GIF89a".to_vec();
+    gif.resize(64, 0);
+    for bytes in [b"not a picture at all".to_vec(), truncated, gif] {
         let reader = book(
             &[marked("art", "art.jpg", "image/jpeg")],
             None,

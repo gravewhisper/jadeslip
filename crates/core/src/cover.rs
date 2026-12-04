@@ -34,6 +34,14 @@ impl CoverFormat {
         }
     }
 
+    fn sniff(bytes: &[u8]) -> Option<CoverFormat> {
+        match image::guess_format(bytes) {
+            Ok(ImageFormat::Jpeg) => Some(CoverFormat::Jpeg),
+            Ok(ImageFormat::Png) => Some(CoverFormat::Png),
+            _ => None,
+        }
+    }
+
     fn image_format(self) -> ImageFormat {
         match self {
             CoverFormat::Jpeg => ImageFormat::Jpeg,
@@ -148,8 +156,8 @@ fn thumbnail_of(picture: DynamicImage) -> Option<Vec<u8>> {
     jpeg_of(&picture.into_rgb8(), QUALITY)
 }
 
-fn shrink(bytes: &[u8], format: CoverFormat) -> Option<Vec<u8>> {
-    thumbnail_of(decode(bytes, format)?)
+fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
+    thumbnail_of(decode(bytes, CoverFormat::sniff(bytes)?)?)
 }
 
 fn on_white(picture: &DynamicImage) -> RgbImage {
@@ -216,11 +224,8 @@ impl ValidatedImage {
                 "That picture is larger than 16 MB. Pick a smaller JPEG or PNG.",
             ));
         }
-        let format = match image::guess_format(&bytes) {
-            Ok(ImageFormat::Jpeg) => CoverFormat::Jpeg,
-            Ok(ImageFormat::Png) => CoverFormat::Png,
-            _ => return Err(refused("A cover must be a JPEG or PNG picture.")),
-        };
+        let format = CoverFormat::sniff(&bytes)
+            .ok_or_else(|| refused("A cover must be a JPEG or PNG picture."))?;
         let open = ImageReader::with_format(Cursor::new(&bytes), format.image_format());
         let (width, height) = open
             .into_dimensions()
@@ -294,7 +299,7 @@ impl<R: ReadAt> Reader<R> {
             ..self.limits()
         };
         let bytes = self.zip().read_entry(self.source(), entry, &limits).ok()?;
-        catch_unwind(AssertUnwindSafe(|| shrink(&bytes, cover.format))).ok()?
+        catch_unwind(AssertUnwindSafe(|| shrink(&bytes))).ok()?
     }
 }
 
