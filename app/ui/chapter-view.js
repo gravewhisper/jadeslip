@@ -4,7 +4,7 @@ const BASE_CSS = `
 :where(.ss-book p) { margin: 0 0 var(--para-gap, 0.6em); text-indent: var(--para-indent); }
 .ss-book .ss-para { display: block; }
 :where(.ss-book .ss-para) { text-indent: var(--para-indent); }
-:where(.ss-book .ss-gap + *) { margin-top: var(--para-gap, 0.6em); }
+.ss-book :is(.ss-gap, p.ss-spacer) + :not(.ss-gap, .ss-spacer) { margin-top: var(--para-gap, 0.6em); }
 .ss-book :is(.ss-gap, p.ss-spacer) { display: none; }
 :where(.ss-book h1, .ss-book h2, .ss-book h3) { line-height: 1.2; letter-spacing: -.01em; }
 .ss-book img, .ss-book svg, .ss-book video { max-width: 100%; height: auto; }
