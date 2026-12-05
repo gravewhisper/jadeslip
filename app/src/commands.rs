@@ -64,18 +64,6 @@ pub enum LinkView {
     Blocked,
 }
 
-fn neighbour(reader: &Reader, ix: ChapterIx, forward: bool) -> Option<u32> {
-    let rows = reader.rows();
-    let at = ix.0 as usize;
-    let linear = |row: &&jadeslip_core::ChapterRow| row.linear_ordinal.is_some();
-    let found = if forward {
-        rows.get(at + 1..)?.iter().find(linear)
-    } else {
-        rows.get(..at)?.iter().rev().find(linear)
-    };
-    found.map(|row| row.ix.0)
-}
-
 pub fn chapter_view(reader: &Reader, ix: ChapterIx) -> Result<Chapter, Error> {
     let rendered = reader.render(ix)?;
     if rendered.xhtml.len() > MAX_DISPLAY_BYTES {
@@ -94,8 +82,8 @@ pub fn chapter_view(reader: &Reader, ix: ChapterIx) -> Result<Chapter, Error> {
             .rows()
             .get(ix.0 as usize)
             .and_then(|row| row.linear_ordinal),
-        prev: neighbour(reader, ix, false),
-        next: neighbour(reader, ix, true),
+        prev: reader.neighbour(ix, false).map(|ix| ix.0),
+        next: reader.neighbour(ix, true).map(|ix| ix.0),
         title: rendered.title,
         kind: match rendered.kind {
             ChapterKind::Text => "text",

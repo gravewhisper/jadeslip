@@ -1,4 +1,4 @@
-use jadeslip_core::{ChapterKind, Limits, Reader};
+use jadeslip_core::{ChapterIx, ChapterKind, Limits, Reader};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -28,11 +28,11 @@ fn landing(path: &Path) -> String {
             Reader::open(file, Limits::default()).map_err(|error| error.user_message())
         }) {
         Ok(reader) => reader,
-        Err(message) => return format!("-\t-\t-\t-\trefused: {message}"),
+        Err(message) => return format!("-\t-\t-\t-\t-\t-\trefused: {message}"),
     };
     let ix = match reader.start_chapter() {
         Ok(ix) => ix,
-        Err(error) => return format!("-\t-\t-\t-\terror: {}", error.user_message()),
+        Err(error) => return format!("-\t-\t-\t-\t-\t-\terror: {}", error.user_message()),
     };
     let row = &reader.rows()[ix.0 as usize];
     let kind = match reader.render(ix).map(|rendered| rendered.kind) {
@@ -41,18 +41,24 @@ fn landing(path: &Path) -> String {
         Ok(ChapterKind::Empty) => "empty",
         Err(_) => "unrenderable",
     };
+    let order: Vec<ChapterIx> = reader.reading_order().map(|row| row.ix).collect();
+    let first_href = order
+        .first()
+        .and_then(|first| reader.rows()[first.0 as usize].href.as_ref())
+        .map_or("-", |href| href.as_str());
     format!(
-        "{}\t{}\t{}\t{kind}\t{}",
+        "{}\t{}\t{}\t{kind}\t{}\t{}\t{first_href}",
         ix.0 + 1,
         reader.rows().len(),
         row.href.as_ref().map_or("?", |href| href.as_str()),
         if row.is_nav {
             "contents page"
-        } else if row.linear_ordinal.is_none() {
-            "outside the reading order"
-        } else {
+        } else if order.contains(&ix) {
             "in the reading order"
-        }
+        } else {
+            "outside the reading order"
+        },
+        order.len()
     )
 }
 
@@ -62,7 +68,7 @@ fn main() {
         eprintln!("{USAGE}");
         std::process::exit(2);
     }
-    println!("book\titem\titems\tentry\tkind\trow");
+    println!("book\titem\titems\tentry\tkind\trow\tturns\tfirst turned to");
     for book in paths.iter().flat_map(|path| books(path)) {
         let name = book.file_name().map_or_else(
             || book.display().to_string(),

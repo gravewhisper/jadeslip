@@ -21,6 +21,21 @@ impl<R: ReadAt> Reader<R> {
         Ok(order.find(|ix| !self.is_blank(*ix)).unwrap_or(first))
     }
 
+    pub fn reading_order(&self) -> impl Iterator<Item = &ChapterRow> {
+        self.rows()
+            .iter()
+            .filter(|row| row.linear_ordinal.is_some())
+    }
+
+    pub fn neighbour(&self, ix: ChapterIx, forward: bool) -> Option<ChapterIx> {
+        let mut order = self.reading_order().map(|row| row.ix);
+        if forward {
+            order.find(|other| *other > ix)
+        } else {
+            order.take_while(|other| *other < ix).last()
+        }
+    }
+
     fn named_cover_page(&self) -> Option<ChapterIx> {
         let opf = self.opf();
         let epub3 = opf.version.starts_with('3');
