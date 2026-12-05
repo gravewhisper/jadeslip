@@ -22,7 +22,7 @@ MUTATIONS = [
     ("close is never guarded", SESSION_RS, "        if !self.editing {", "        if true {", "closing_the_window"),
     ("a failure drops the user to Read", MAIN, "return dispatch({ type: 'failed', failure: asSaveFailure(failure) });", "return dispatch({ type: 'saved' });", "a_read_only"),
     ("split rewrites the whole block", EDIT, ".extend(trim_to_diff(old, &joined, span.start, urls));", ".push(SourceEdit { span, text: to_xhtml(&joined, urls) });", "enter_on_real"),
-    ("scroll not kept on the toolbar", MAIN, "scroller.scrollTop += host.getBoundingClientRect().top - before;", "", "e_type_esc"),
+    ("scroll not kept on the toolbar", MAIN, "scroller.scrollTop += top() - before;", "", "e_type_esc"),
     ("reducer starts a save during a save", MACHINE, "esc: (state) => (state.then.to === 'stay' ? retarget(state, THEN.read) : { state, effects: [] }),", "esc: () => startSave(THEN.read),", None),
     ("reducer loses dirty text on Esc", MACHINE, "esc: (state) => (state.dirty ? startSave(THEN.read) : { state: READ, effects: [{ fx: 'endEdit' }] }),", "esc: () => ({ state: READ, effects: [{ fx: 'endEdit' }] }),", None),
     ("reducer discards on failure", MACHINE, "state: editing(true, event.failure),", "state: READ,", None),

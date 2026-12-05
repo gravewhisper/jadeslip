@@ -20,7 +20,8 @@ import { createPrefs } from './prefs.js';
 import { THEMES } from './theme-model.js';
 import { createPlaces } from './place.js';
 import { createPages } from './pages.js';
-import { pointAt } from './textmap.js';
+import { pointAt, pointAtTop, topOfPoint } from './textmap.js';
+import { shapeParagraphs, unshapeParagraphs } from './paragraphs.js';
 import { createChapters } from './chapters.js';
 import { createShelf } from './shelf.js';
 import { createMarks } from './marks.js';
@@ -175,6 +176,7 @@ function showPosition(shown) {
 function showChapter(next, fragment, keepScroll = false, atEnd = false) {
   const top = scroller.scrollTop;
   const shadow = mountChapter(host, next);
+  if (!session) shapeParagraphs(shadow.querySelector('.ss-body'));
   chapter = next;
   marks.forgetSelection();
   clearNotice();
@@ -363,9 +365,12 @@ function hideFailureBar() {
 }
 
 function withSteadyText(change) {
-  const before = host.getBoundingClientRect().top;
+  const body = host.shadowRoot?.querySelector('.ss-body');
+  const point = body && scroller.scrollTop > 0 ? pointAtTop(body, scroller.getBoundingClientRect().top) : null;
+  const top = () => (point ? topOfPoint(body, point) : host.getBoundingClientRect().top);
+  const before = top();
   change();
-  scroller.scrollTop += host.getBoundingClientRect().top - before;
+  scroller.scrollTop += top() - before;
 }
 
 function caretPlace() {
@@ -385,6 +390,8 @@ function setLook(look, lead = undefined) {
     saveButton.hidden = !editLook;
     if (!editLook) failbar.hidden = true;
     pages.setEditing(editLook);
+    const body = host.shadowRoot?.querySelector('.ss-body');
+    if (body) (editLook || session ? unshapeParagraphs : shapeParagraphs)(body);
   };
   if (pages.flipsFor(editLook)) places.keep(change, lead);
   else withSteadyText(change);

@@ -186,6 +186,11 @@ const UI_FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../ui/chapter-view.js"),
     ),
     (
+        "paragraphs.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../ui/paragraphs.js"),
+    ),
+    (
         "textmap.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../ui/textmap.js"),
