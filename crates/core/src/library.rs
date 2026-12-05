@@ -996,7 +996,13 @@ impl<R: ReadAt> Reader<R> {
                     .map(|entry| entry.label.clone())
             })
             .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| format!("Chapter {}", ordinal.unwrap_or(ix.0 + 1)))
+            .unwrap_or_else(|| {
+                if Some(ix) == self.named_cover_page() {
+                    "Cover".to_owned()
+                } else {
+                    format!("Chapter {}", ordinal.unwrap_or(ix.0 + 1))
+                }
+            })
     }
 
     pub fn resume_point(

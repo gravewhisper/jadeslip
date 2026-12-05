@@ -22,9 +22,10 @@ impl<R: ReadAt> Reader<R> {
     }
 
     pub fn reading_order(&self) -> impl Iterator<Item = &ChapterRow> {
+        let cover = self.named_cover_page();
         self.rows()
             .iter()
-            .filter(|row| row.linear_ordinal.is_some())
+            .filter(move |row| row.linear_ordinal.is_some() || Some(row.ix) == cover)
     }
 
     pub fn neighbour(&self, ix: ChapterIx, forward: bool) -> Option<ChapterIx> {
@@ -36,7 +37,7 @@ impl<R: ReadAt> Reader<R> {
         }
     }
 
-    fn named_cover_page(&self) -> Option<ChapterIx> {
+    pub(crate) fn named_cover_page(&self) -> Option<ChapterIx> {
         let opf = self.opf();
         let epub3 = opf.version.starts_with('3');
         if epub3 && opf.spine.len() < 2 {
