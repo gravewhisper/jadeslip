@@ -693,42 +693,6 @@ fn a_book_with_no_toc_gets_placeholders_and_heading_titles() {
 }
 
 #[test]
-fn start_chapter_follows_the_toc_and_skips_the_nav_document() {
-    let reader = open("images-mixed");
-    assert_eq!(
-        reader.start_chapter().unwrap(),
-        reader.toc().unwrap().entries[0].target.unwrap()
-    );
-    let reader = open("toc-none");
-    assert_eq!(reader.start_chapter().unwrap(), ChapterIx(0));
-    let reader = open("toc-nested-nav");
-    assert_eq!(reader.start_chapter().unwrap(), ChapterIx(0));
-    let reader = open("large-h1-p");
-    let start = reader.start_chapter().unwrap();
-    assert!(!reader.rows()[start.0 as usize].is_nav);
-}
-
-#[test]
-fn start_chapter_passes_a_volume_page_that_only_names_itself() {
-    let opens_on = |book| {
-        let reader = open(book);
-        let start = reader.start_chapter().unwrap();
-        reader
-            .toc()
-            .unwrap()
-            .entries
-            .iter()
-            .find(|entry| entry.target == Some(start))
-            .unwrap()
-            .label
-            .clone()
-    };
-    let chapter_one = opens_on("toc-volume-page");
-    assert!(chapter_one.starts_with("Chapter 1:"), "{chapter_one}");
-    assert_eq!(opens_on("toc-volume-title-page"), "Volume 1");
-}
-
-#[test]
 fn kinds_and_titles_match_the_sidecars() {
     for book in books() {
         if book.starts_with("bomb-") || book.starts_with("large-") {

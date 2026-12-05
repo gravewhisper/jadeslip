@@ -24,7 +24,6 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 const MAX_CHAPTER_CSS_BYTES: u64 = 32 << 20;
-const MAX_TOC_FOR_START: u64 = 2 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Served {
@@ -456,7 +455,7 @@ impl<R: ReadAt> Reader<R> {
         self.resources.get(entry) == Some(&Served::Stylesheet)
     }
 
-    fn sanitized(&self, ix: ChapterIx) -> Result<(Sanitized, ChapterRev, bool), Error> {
+    pub(crate) fn sanitized(&self, ix: ChapterIx) -> Result<(Sanitized, ChapterRev, bool), Error> {
         let entry = self.entry_of(ix)?;
         let rev = ChapterRev {
             crc32: entry.crc32,
@@ -802,54 +801,6 @@ impl<R: ReadAt> Reader<R> {
                 serveable: &serveable,
             },
             is_stylesheet: &is_stylesheet,
-        })
-    }
-
-    pub fn start_chapter(&self) -> Result<ChapterIx, Error> {
-        let toc_size = self
-            .nav_entry
-            .as_ref()
-            .or(self.ncx_entry.as_ref())
-            .and_then(|name| self.zip.entry(name))
-            .map_or(0, |entry| entry.inflated);
-        if toc_size <= MAX_TOC_FOR_START {
-            let entries: Vec<&TocEntry> = self
-                .toc()?
-                .entries
-                .iter()
-                .filter(|entry| {
-                    entry
-                        .target
-                        .is_some_and(|target| !self.rows[target.0 as usize].is_nav)
-                })
-                .collect();
-            let start = entries.iter().enumerate().find(|(at, entry)| {
-                let opens_a_part = entries
-                    .get(at + 1)
-                    .is_some_and(|next| next.depth > entry.depth);
-                !(opens_a_part && self.holds_only_its_label(entry))
-            });
-            if let Some(target) = start.and_then(|(_, entry)| entry.target) {
-                return Ok(target);
-            }
-        }
-        Ok(self
-            .rows
-            .iter()
-            .find(|row| row.linear_ordinal.is_some())
-            .map_or(ChapterIx(0), |row| row.ix))
-    }
-
-    fn holds_only_its_label(&self, entry: &TocEntry) -> bool {
-        let letters = |text: &str| -> String {
-            text.chars()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect()
-        };
-        entry.target.is_some_and(|target| {
-            self.visible_text(target)
-                .is_ok_and(|text| letters(text.as_str()) == letters(&entry.label))
         })
     }
 
