@@ -91,7 +91,7 @@ MUTATIONS = [
     ("a removed cover page shifts playOrder twice", PLAN, "        number += 1;\n        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {", "        number += 1;\n        let number = number - 1;\n        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {", CORE, "manage::details::tests::removing_an_epub2_cover"),
     ("a new cover has no EPUB 2 meta", DETAILS, "point_meta(source, opf, &id, edits)", "Ok::<(), Error>(())", CORE, "manage::details::tests::a_cover_on_a_coverless"),
     ("a picked pipe is opened", COVER, "        if !path.is_file() {", "        if false {", CORE, "cover::tests::a_picked_pipe"),
-    ("a picked cover is taken by its name", COVER, '            _ => return Err(refused("A cover must be a JPEG or PNG picture.")),', '            _ => CoverFormat::Png,', CORE, "cover::tests::a_picked_cover_must_be"),
+    ("a picked cover is taken by its name", COVER, '            .ok_or_else(|| refused("A cover must be a JPEG or PNG picture."))?;', '            .unwrap_or(CoverFormat::Png);', CORE, "cover::tests::a_picked_cover_must_be"),
     ("the shelf thumbnail ignores an edit", APP_LIBRARY, "    let _ = library.update_cover(this_key(book), &book.read());\n", "", APP, "editing_details_from_the_shelf"),
     ("the details preview is not served", SCHEMES, "if uri.host() == Some(crate::details::DETAILS_HOST) {", "if false {", APP, "editing_details_from_the_shelf"),
     ("the reader dialog shows a plain look", DETAILS_UI, "look: lookOf(view.key),", "look: { cls: 'b1', art: 'a1' },", APP, "editing_details_in_the_reader"),
