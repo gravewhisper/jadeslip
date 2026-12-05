@@ -11,6 +11,7 @@ const BREAKS: u64 = 0;
 const SPACERS: u64 = 1;
 const FEW_SPACERS: u64 = 2;
 const LONG_BREAKS: u64 = 3;
+const BOOK_SPACERS: u64 = 4;
 const LINE_PX: f64 = 18.0 * 1.6;
 
 const INSTALL: &str = r"(async()=>{
@@ -263,6 +264,27 @@ fn a_chapter_padded_with_empty_paragraphs_hides_them_and_one_with_few_keeps_them
     );
     println!("chapter with one empty paragraph at spacing 0: {few:?} lines");
     assert_lines("chapter with few empty paragraphs", &few, &[1.0, 2.0]);
+    app.close();
+}
+
+#[test]
+#[ignore = "GUI: tests/e2e/run.sh paragraphs, headless output"]
+fn a_padded_chapter_whose_book_zeroes_paragraph_margins_takes_the_spacing_setting() {
+    let (mut app, _) = launch("book-spacers");
+    go(&mut app, BOOK_SPACERS, "Book spacers");
+    let pairs = r#"[["Book paragraph 1.","Book paragraph 2."],["Book paragraph 2.","Book paragraph 3."],["Book paragraph 3.","Book paragraph 4."],["Book paragraph 4.","Book paragraph 5."],["Book paragraph 5.","Book paragraph 6."]]"#;
+    spacing(&mut app, 0);
+    let at_zero = gaps(&mut app, pairs);
+    println!("book spacers at spacing 0: {at_zero:?} lines");
+    spacing(&mut app, 100);
+    let at_one = gaps(&mut app, pairs);
+    println!("book spacers at spacing 1.0: {at_one:?} lines");
+    assert_lines("book spacers at spacing 0", &at_zero, &[1.0; 5]);
+    assert_lines(
+        "book spacers at spacing 1.0",
+        &at_one,
+        &[1.0 + 18.0 / LINE_PX; 5],
+    );
     app.close();
 }
 

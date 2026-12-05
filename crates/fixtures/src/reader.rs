@@ -269,6 +269,17 @@ fn few_spacers_body() -> String {
     body
 }
 
+fn book_spacers_body() -> String {
+    let mut body = "<h1>Book spacers</h1>".to_owned();
+    for n in 1..6 {
+        body.push_str(&format!(
+            "<p>Book paragraph {n}. {FERRY}.</p>\n<p class=\"br\">\u{a0}</p>\n"
+        ));
+    }
+    body.push_str("<p>Book paragraph 6. The copper kettle sang.</p>");
+    body
+}
+
 fn long_breaks_body() -> String {
     let pieces: Vec<String> = (1..61)
         .map(|n| format!("Long paragraph {n}. {FERRY}."))
@@ -292,6 +303,12 @@ pub fn paragraph_breaks(zip: &mut ZipWriter) -> io::Result<Truth> {
         ("spacers", "Spacers", "", spacers_body()),
         ("few_spacers", "Few spacers", "", few_spacers_body()),
         ("long_breaks", "Long breaks", "", long_breaks_body()),
+        (
+            "book_spacers",
+            "Book spacers",
+            "<style>p { margin: 0; text-indent: 0; }</style>",
+            book_spacers_body(),
+        ),
     ];
     for (id, title, head, body) in chapters {
         let href = format!("Text/{id}.xhtml");
