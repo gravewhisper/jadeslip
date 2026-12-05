@@ -130,6 +130,24 @@ impl Shape<'_> {
     }
 }
 
+fn turn(reader: &Reader, from: &str, forward: bool) -> Option<String> {
+    let href = |ix: crate::ChapterIx| {
+        reader.rows()[ix.0 as usize]
+            .href
+            .as_ref()
+            .unwrap()
+            .as_str()
+            .to_owned()
+    };
+    let at = reader
+        .rows()
+        .iter()
+        .find(|row| row.href.as_ref().is_some_and(|name| name.as_str() == from))
+        .unwrap()
+        .ix;
+    reader.neighbour(at, forward).map(href)
+}
+
 const CHAPTERS_TOC: &str =
     "<li><a href=\"ch1.xhtml\">Chapter 1</a></li><li><a href=\"ch2.xhtml\">Chapter 2</a></li>";
 
@@ -287,4 +305,139 @@ fn a_book_with_no_cover_opens_on_its_first_page_even_before_the_contents_begin()
         ..front_matter
     };
     assert_eq!(chapters_only.lands_on(), "OEBPS/ch1.xhtml");
+}
+
+#[test]
+fn turning_back_from_the_first_page_reaches_a_named_cover_outside_the_reading_order() {
+    let dune = Shape {
+        version: "2.0",
+        spine: &[
+            aside("cover.xhtml", COVER),
+            page("title.xhtml", "<h1>Dune</h1>"),
+            CH1,
+            CH2,
+        ],
+        guide_cover: Some("cover.xhtml"),
+        cover_image: false,
+        toc: CHAPTERS_TOC,
+    };
+    let calibre = Shape {
+        version: "3.0",
+        spine: &[
+            Page {
+                properties: "calibre:title-page",
+                ..aside("cover.xhtml", COVER)
+            },
+            page("title.xhtml", "<h1>Dune</h1>"),
+            CH1,
+            CH2,
+        ],
+        guide_cover: None,
+        cover_image: true,
+        ..dune
+    };
+    for shape in [dune, calibre] {
+        let reader = shape.open();
+        assert_eq!(
+            turn(&reader, "OEBPS/title.xhtml", false).as_deref(),
+            Some("OEBPS/cover.xhtml")
+        );
+        assert_eq!(
+            turn(&reader, "OEBPS/cover.xhtml", true).as_deref(),
+            Some("OEBPS/title.xhtml")
+        );
+        assert_eq!(turn(&reader, "OEBPS/cover.xhtml", false), None);
+    }
+}
+
+#[test]
+fn a_named_cover_outside_the_reading_order_is_not_counted_or_called_a_chapter() {
+    let shape = Shape {
+        version: "2.0",
+        spine: &[aside("cover.xhtml", COVER), CH1, CH2],
+        guide_cover: Some("cover.xhtml"),
+        cover_image: false,
+        toc: CHAPTERS_TOC,
+    };
+    let reader = shape.open();
+    let cover = reader.start_chapter().unwrap();
+    assert_eq!(reader.summary().linear_chapters, 2);
+    let resume = reader.resume_point(cover, None).unwrap();
+    assert_eq!(resume.chapter_label, "Cover");
+    assert_eq!(resume.ordinal, None);
+    assert!(resume.progress < 0.5, "{}", resume.progress);
+    let next = turn(&reader, "OEBPS/cover.xhtml", true).unwrap();
+    let first = reader
+        .rows()
+        .iter()
+        .find(|row| row.href.as_ref().is_some_and(|name| name.as_str() == next))
+        .unwrap();
+    assert_eq!(first.linear_ordinal, Some(1));
+    let in_order = Shape {
+        spine: &[page("cover.xhtml", COVER), CH1, CH2],
+        ..shape
+    }
+    .open();
+    let cover = in_order.start_chapter().unwrap();
+    assert_eq!(
+        in_order.resume_point(cover, None).unwrap().chapter_label,
+        "Cover"
+    );
+}
+
+#[test]
+fn pages_outside_the_reading_order_that_no_one_names_are_not_turned_to() {
+    let reader = Shape {
+        version: "2.0",
+        spine: &[
+            aside("notes.xhtml", "<p>Notes.</p>"),
+            aside("cover.xhtml", COVER),
+            CH1,
+            aside("map.xhtml", "<p>A map.</p>"),
+            CH2,
+        ],
+        guide_cover: Some("cover.xhtml"),
+        cover_image: false,
+        toc: CHAPTERS_TOC,
+    }
+    .open();
+    assert_eq!(turn(&reader, "OEBPS/ch1.xhtml", false), None);
+    assert_eq!(
+        turn(&reader, "OEBPS/ch1.xhtml", true).as_deref(),
+        Some("OEBPS/ch2.xhtml")
+    );
+    assert_eq!(
+        turn(&reader, "OEBPS/ch2.xhtml", false).as_deref(),
+        Some("OEBPS/ch1.xhtml")
+    );
+    assert_eq!(reader.summary().linear_chapters, 2);
+}
+
+#[test]
+fn turning_onto_an_empty_part_page_shows_it() {
+    let reader = Shape {
+        version: "3.0",
+        spine: &[
+            contents("contents.xhtml"),
+            page("body.xhtml", "<br/>"),
+            page("body1.xhtml", "<h1>New Life</h1><p>Max.</p>"),
+            page("body2.xhtml", "<h1>Sister</h1><p>Yu'er.</p>"),
+        ],
+        guide_cover: None,
+        cover_image: false,
+        toc: "<li><a href=\"body.xhtml\">The Lust System</a><ol><li><a href=\"body1.xhtml\">1_New_Life</a></li><li><a href=\"body2.xhtml\">2_Sister</a></li></ol></li>",
+    }
+    .open();
+    assert_eq!(
+        turn(&reader, "OEBPS/contents.xhtml", true).as_deref(),
+        Some("OEBPS/body.xhtml")
+    );
+    assert_eq!(
+        turn(&reader, "OEBPS/body1.xhtml", false).as_deref(),
+        Some("OEBPS/body.xhtml")
+    );
+    assert_eq!(
+        turn(&reader, "OEBPS/body.xhtml", true).as_deref(),
+        Some("OEBPS/body1.xhtml")
+    );
 }
