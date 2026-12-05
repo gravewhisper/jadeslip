@@ -19,6 +19,7 @@ mod entities;
 #[cfg(feature = "fancy-engine")]
 mod fancy;
 mod history;
+mod landing;
 mod library;
 mod manage;
 mod markup;
