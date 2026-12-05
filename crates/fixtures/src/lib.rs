@@ -109,6 +109,7 @@ pub const CATALOG: &[BookDef] = &[
         builder: Builder::Port(reader::headings_hostile),
     },
     plain("reader-css", reader::reader_css),
+    plain("paragraph-breaks", reader::paragraph_breaks),
     plain("cover-epub3", books::cover_epub3),
     plain("cover-epub2", books::cover_epub2),
     plain("planted-junk", cleanup::planted_junk),

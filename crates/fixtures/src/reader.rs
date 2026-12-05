@@ -239,3 +239,72 @@ pub fn reader_css(zip: &mut ZipWriter) -> io::Result<Truth> {
     package.write_all(zip, &mut counts)?;
     Ok(finish_plain(&package, "reader", counts))
 }
+
+const FERRY: &str =
+    "The ferry crossed the river at dusk while the boatman counted the stars he could still name";
+
+fn breaks_body() -> String {
+    format!(
+        "<h1>Breaks</h1><div class=\"entry-content\">First paragraph. {FERRY}, and the far shore grew dark.<br/><br/>Second paragraph. {FERRY}, and a lantern burned on the rail.<br/>A single break keeps this line in the second paragraph.<br/> \u{a0} <br/>Third paragraph. The cook kept a copper kettle on the stove for the night crossing.<br/>\u{a0}<br/><br/>Fourth paragraph, after three breaks with a space between them.</div>\n<div><p class=\"tail\">A paragraph of its own.</p><br/><p class=\"tail\">Its neighbour, after a break the book's own style hides.</p></div>"
+    )
+}
+
+fn spacers_body() -> String {
+    let mut body = "<h1>Spacers</h1>".to_owned();
+    for n in 1..6 {
+        body.push_str(&format!(
+            "<p>Spaced paragraph {n}. {FERRY}.</p>\n<p>\u{a0}</p>\n"
+        ));
+    }
+    body.push_str("<p>Spaced paragraph 6. The copper kettle sang.</p>");
+    body
+}
+
+fn few_spacers_body() -> String {
+    let mut body = "<h1>Few spacers</h1>".to_owned();
+    for n in 1..11 {
+        body.push_str(&format!("<p>Plain paragraph {n}. {FERRY}.</p>\n"));
+    }
+    body.push_str("<p>\u{a0}</p>\n<p>The last plain paragraph.</p>");
+    body
+}
+
+fn long_breaks_body() -> String {
+    let pieces: Vec<String> = (1..61)
+        .map(|n| format!("Long paragraph {n}. {FERRY}."))
+        .collect();
+    format!(
+        "<h1>Long breaks</h1><div>{}</div>",
+        pieces.join("<br/><br/>")
+    )
+}
+
+pub fn paragraph_breaks(zip: &mut ZipWriter) -> io::Result<Truth> {
+    let mut package = Package::new("paragraph-breaks", "Paragraph Breaks");
+    package.items.push(Item::nav(false));
+    let chapters = [
+        (
+            "breaks",
+            "Breaks",
+            "<style>p + br { display: none; }</style>",
+            breaks_body(),
+        ),
+        ("spacers", "Spacers", "", spacers_body()),
+        ("few_spacers", "Few spacers", "", few_spacers_body()),
+        ("long_breaks", "Long breaks", "", long_breaks_body()),
+    ];
+    for (id, title, head, body) in chapters {
+        let href = format!("Text/{id}.xhtml");
+        package.items.push(Item::page(
+            id,
+            &href,
+            Kind::Text,
+            Some(title),
+            plain_page(title, head, &body),
+        ));
+        package.toc.push(TocNode::link(title, href));
+    }
+    let mut counts = Counts::default();
+    package.write_all(zip, &mut counts)?;
+    Ok(finish_plain(&package, "reader", counts))
+}
