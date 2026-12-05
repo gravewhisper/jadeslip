@@ -953,7 +953,7 @@ fn a_cover_an_older_reader_missed_is_read_once_more() {
     let file = scratch.data().join(LIBRARY_FILE);
     let mut root: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     let cover = root["books"][key_hex(key)]["cover"].as_object_mut().unwrap();
-    assert!(cover.remove("reader").is_some());
+    assert!(cover.insert("reader".to_owned(), Value::from(1)).is_some());
     cover.insert("found".to_owned(), Value::from("absent"));
     fs::write(&file, serde_json::to_vec(&root).unwrap()).unwrap();
 

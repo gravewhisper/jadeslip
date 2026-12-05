@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+#[derive(Clone, Copy)]
 struct Manifest<'a> {
     id: &'a str,
     href: &'a str,
@@ -45,41 +46,103 @@ fn book_in(
     meta_cover: Option<&str>,
     files: &[(&str, Vec<u8>)],
 ) -> Reader {
+    let mut all = vec![item("c0", "c0.xhtml", XHTML)];
+    all.extend_from_slice(items);
+    let mut files = files.to_vec();
+    files.push(("c0.xhtml", page("<p>x</p>")));
+    epub(
+        "content.opf",
+        &package(version, meta_cover, &all, &["c0"], None),
+        &files,
+    )
+}
+
+const XHTML: &str = "application/xhtml+xml";
+
+fn package(
+    version: &str,
+    meta_cover: Option<&str>,
+    items: &[Manifest],
+    spine: &[&str],
+    guide_cover: Option<&str>,
+) -> String {
+    let manifest: String = items
+        .iter()
+        .map(|item| {
+            format!(
+                "<item id=\"{}\" href=\"{}\" media-type=\"{}\" properties=\"{}\"/>",
+                item.id, item.href, item.media_type, item.properties
+            )
+        })
+        .collect();
+    let spine: String = spine
+        .iter()
+        .map(|id| format!("<itemref idref=\"{id}\"/>"))
+        .collect();
+    let meta = meta_cover.map_or(String::new(), |content| {
+        format!("<meta name=\"cover\" content=\"{content}\"/>")
+    });
+    let guide = guide_cover.map_or(String::new(), |href| {
+        format!("<guide><reference type=\"cover\" title=\"Cover\" href=\"{href}\"/></guide>")
+    });
+    format!(
+        "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"{version}\"><metadata><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">Cover</dc:title>{meta}</metadata><manifest>{manifest}</manifest><spine>{spine}</spine>{guide}</package>"
+    )
+}
+
+fn page(body: &str) -> Vec<u8> {
+    format!("<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><head><title>t</title></head><body>{body}</body></html>").into_bytes()
+}
+
+fn epub(opf_name: &str, opf: &str, files: &[(impl AsRef<str>, Vec<u8>)]) -> Reader {
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let path: PathBuf =
         jadeslip_fixtures::scratch::scratch(&format!("cover-{n}")).join("book.epub");
-    let mut manifest =
-        String::from("<item id=\"c0\" href=\"c0.xhtml\" media-type=\"application/xhtml+xml\"/>");
-    for item in items {
-        manifest.push_str(&format!(
-            "<item id=\"{}\" href=\"{}\" media-type=\"{}\" properties=\"{}\"/>",
-            item.id, item.href, item.media_type, item.properties
-        ));
-    }
-    let meta = meta_cover.map_or(String::new(), |id| {
-        format!("<meta name=\"cover\" content=\"{id}\"/>")
-    });
-    let opf = format!(
-        "<?xml version=\"1.0\"?><package xmlns=\"http://www.idpf.org/2007/opf\" version=\"{version}\"><metadata><dc:title xmlns:dc=\"http://purl.org/dc/elements/1.1/\">Cover</dc:title>{meta}</metadata><manifest>{manifest}</manifest><spine><itemref idref=\"c0\"/></spine></package>"
+    let container = format!(
+        "<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"{opf_name}\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>"
     );
-    let container = "<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"content.opf\" media-type=\"application/oebps-package+xml\"/></rootfiles></container>";
     let mut zip = ZipWriter::new(File::create(&path).unwrap());
     zip.add(b"mimetype", b"application/epub+zip", STORED)
         .unwrap();
     zip.add(b"META-INF/container.xml", container.as_bytes(), DEFLATE)
         .unwrap();
-    zip.add(b"content.opf", opf.as_bytes(), DEFLATE).unwrap();
-    zip.add(
-        b"c0.xhtml",
-        b"<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head><body><p>x</p></body></html>",
-        DEFLATE,
-    )
-    .unwrap();
+    zip.add(opf_name.as_bytes(), opf.as_bytes(), DEFLATE)
+        .unwrap();
     for (name, bytes) in files {
-        zip.add(name.as_bytes(), bytes, DEFLATE).unwrap();
+        zip.add(name.as_ref().as_bytes(), bytes, DEFLATE).unwrap();
     }
     zip.finish().unwrap();
     Reader::open(File::open(&path).unwrap(), DEFAULT_LIMITS).unwrap()
+}
+
+struct Folder<'a> {
+    version: &'a str,
+    meta_cover: Option<&'a str>,
+    items: &'a [Manifest<'a>],
+    spine: &'a [&'a str],
+    guide_cover: Option<&'a str>,
+    files: &'a [(&'a str, Vec<u8>)],
+}
+
+impl Folder<'_> {
+    fn open(&self) -> Reader {
+        let files: Vec<(String, Vec<u8>)> = self
+            .files
+            .iter()
+            .map(|(name, bytes)| (format!("OEBPS/{name}"), bytes.clone()))
+            .collect();
+        epub(
+            "OEBPS/content.opf",
+            &package(
+                self.version,
+                self.meta_cover,
+                self.items,
+                self.spine,
+                self.guide_cover,
+            ),
+            &files,
+        )
+    }
 }
 
 fn jpeg(width: u32, height: u32) -> Vec<u8> {
@@ -157,6 +220,240 @@ fn an_image_named_cover_is_the_last_resort() {
         Some("images/Cover-Front.JPG")
     );
     assert_eq!(thumbnail_size(&reader), Some((300, 200)), "never enlarged");
+}
+
+const PLATE: Manifest = item("plate", "Images/plate.jpg", "image/jpeg");
+const FRONT: Manifest = item("img_978", "Images/978.jpg", "image/jpeg");
+
+fn pictures() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("Images/plate.jpg", jpeg(80, 80)),
+        ("Images/978.jpg", jpeg(600, 900)),
+    ]
+}
+
+fn chapter_one(files: &mut Vec<(&str, Vec<u8>)>) -> Manifest<'static> {
+    files.push(("Text/one.xhtml", page("<h1>One</h1><p>It began.</p>")));
+    item("one", "Text/one.xhtml", XHTML)
+}
+
+#[test]
+fn an_epub2_meta_may_name_the_cover_by_its_path() {
+    for content in ["Images/978.jpg", "./Images/978.jpg", "Images/97%38.jpg"] {
+        let mut files = pictures();
+        let one = chapter_one(&mut files);
+        let reader = Folder {
+            version: "2.0",
+            meta_cover: Some(content),
+            items: &[one, PLATE, FRONT],
+            spine: &["one"],
+            guide_cover: None,
+            files: &files,
+        }
+        .open();
+        assert_eq!(
+            cover_entry(&reader).as_deref(),
+            Some("OEBPS/Images/978.jpg"),
+            "{content}"
+        );
+        assert_eq!(thumbnail_size(&reader), Some((400, 600)), "{content}");
+    }
+
+    let mut files = vec![("Images/front page.jpg", jpeg(300, 450))];
+    let one = chapter_one(&mut files);
+    let spaced = Folder {
+        version: "2.0",
+        meta_cover: Some("Images/front page.jpg"),
+        items: &[one, item("pic", "Images/front%20page.jpg", "image/jpeg")],
+        spine: &["one"],
+        guide_cover: None,
+        files: &files,
+    }
+    .open();
+    assert_eq!(
+        cover_entry(&spaced).as_deref(),
+        Some("OEBPS/Images/front page.jpg")
+    );
+}
+
+#[test]
+fn a_meta_path_to_no_usable_picture_names_no_cover() {
+    for content in ["Images/gone.jpg", "Text/one.xhtml", "../Images/978.jpg"] {
+        let mut files = pictures();
+        let one = chapter_one(&mut files);
+        let reader = Folder {
+            version: "2.0",
+            meta_cover: Some(content),
+            items: &[one, PLATE, FRONT],
+            spine: &["one"],
+            guide_cover: None,
+            files: &files,
+        }
+        .open();
+        assert_eq!(cover_entry(&reader), None, "{content}");
+    }
+}
+
+#[test]
+fn the_guides_cover_page_gives_its_one_picture() {
+    for body in [
+        "<div><img src=\"../Images/978.jpg\" alt=\"Cover\"/></div>",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 600 900\"><image width=\"600\" height=\"900\" xlink:href=\"../Images/978.jpg\"/></svg>",
+        "<p><img src=\"../Images/978.jpg\"/></p><p><img src=\"../Images/978.jpg\"/></p>",
+    ] {
+        let mut files = pictures();
+        let one = chapter_one(&mut files);
+        files.push(("Text/front.xhtml", page(body)));
+        let reader = Folder {
+            version: "2.0",
+            meta_cover: None,
+            items: &[one, item("front", "Text/front.xhtml", XHTML), PLATE, FRONT],
+            spine: &["one", "front"],
+            guide_cover: Some("Text/front.xhtml#top"),
+            files: &files,
+        }
+        .open();
+        assert_eq!(
+            cover_entry(&reader).as_deref(),
+            Some("OEBPS/Images/978.jpg"),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn the_first_page_may_be_the_cover_page() {
+    let mut files = pictures();
+    let one = chapter_one(&mut files);
+    files.push(("start.xhtml", page("<img src=\"Images/978.jpg\"/>")));
+    let reader = Folder {
+        version: "2.0",
+        meta_cover: None,
+        items: &[item("start", "start.xhtml", XHTML), one, PLATE, FRONT],
+        spine: &["start", "one"],
+        guide_cover: None,
+        files: &files,
+    }
+    .open();
+    assert_eq!(
+        cover_entry(&reader).as_deref(),
+        Some("OEBPS/Images/978.jpg")
+    );
+}
+
+#[test]
+fn a_page_with_words_or_several_pictures_is_not_a_cover_page() {
+    for body in [
+        "<img src=\"Images/plate.jpg\"/><p>Published by Plate House</p>",
+        "<img src=\"Images/978.jpg\"/><img src=\"Images/plate.jpg\"/>",
+        "<img src=\"Images/missing.jpg\"/>",
+        "<img src=\"Images/978.jpg\"/><video src=\"clip.mp4\"/>",
+    ] {
+        let mut files = pictures();
+        let one = chapter_one(&mut files);
+        files.push(("start.xhtml", page(body)));
+        let reader = Folder {
+            version: "2.0",
+            meta_cover: None,
+            items: &[item("start", "start.xhtml", XHTML), one, PLATE, FRONT],
+            spine: &["start", "one"],
+            guide_cover: Some("start.xhtml"),
+            files: &files,
+        }
+        .open();
+        assert_eq!(cover_entry(&reader), None, "{body}");
+    }
+
+    let mut files = pictures();
+    let one = chapter_one(&mut files);
+    files.push(("start.xhtml", page("<img src=\"Images/art.gif\"/>")));
+    files.push(("Images/art.gif", b"GIF89a not really".to_vec()));
+    let gif = Folder {
+        version: "2.0",
+        meta_cover: None,
+        items: &[
+            item("start", "start.xhtml", XHTML),
+            one,
+            item("art", "Images/art.gif", "image/gif"),
+        ],
+        spine: &["start", "one"],
+        guide_cover: None,
+        files: &files,
+    }
+    .open();
+    assert_eq!(cover_entry(&gif), None);
+}
+
+#[test]
+fn the_meta_path_comes_before_the_cover_page_and_the_page_before_a_name() {
+    let mut files = pictures();
+    let one = chapter_one(&mut files);
+    files.push(("start.xhtml", page("<img src=\"Images/plate.jpg\"/>")));
+    files.push(("Images/cover-old.jpg", jpeg(90, 90)));
+    let items = [
+        item("start", "start.xhtml", XHTML),
+        one,
+        item("old", "Images/cover-old.jpg", "image/jpeg"),
+        PLATE,
+        FRONT,
+    ];
+    let open = |meta_cover| {
+        Folder {
+            version: "2.0",
+            meta_cover,
+            items: &items,
+            spine: &["start", "one"],
+            guide_cover: Some("start.xhtml"),
+            files: &files,
+        }
+        .open()
+    };
+    assert_eq!(
+        cover_entry(&open(Some("Images/978.jpg"))).as_deref(),
+        Some("OEBPS/Images/978.jpg")
+    );
+    assert_eq!(
+        cover_entry(&open(None)).as_deref(),
+        Some("OEBPS/Images/plate.jpg")
+    );
+}
+
+#[test]
+fn an_epub3_book_reads_no_meta_path_or_cover_page() {
+    let mut files = pictures();
+    let one = chapter_one(&mut files);
+    files.push(("start.xhtml", page("<img src=\"Images/978.jpg\"/>")));
+    let items = [item("start", "start.xhtml", XHTML), one, PLATE, FRONT];
+    let unmarked = Folder {
+        version: "3.0",
+        meta_cover: Some("Images/978.jpg"),
+        items: &items,
+        spine: &["start", "one"],
+        guide_cover: Some("start.xhtml"),
+        files: &files,
+    }
+    .open();
+    assert_eq!(cover_entry(&unmarked), None);
+
+    let marked_items = [
+        item("start", "start.xhtml", XHTML),
+        items[1],
+        marked("plate", "Images/plate.jpg", "image/jpeg"),
+        FRONT,
+    ];
+    let marked = Folder {
+        version: "3.0",
+        meta_cover: Some("Images/978.jpg"),
+        items: &marked_items,
+        spine: &["start", "one"],
+        guide_cover: Some("start.xhtml"),
+        files: &files,
+    }
+    .open();
+    assert_eq!(
+        cover_entry(&marked).as_deref(),
+        Some("OEBPS/Images/plate.jpg")
+    );
 }
 
 #[test]
