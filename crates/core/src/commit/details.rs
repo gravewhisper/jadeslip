@@ -18,7 +18,7 @@ impl Book {
         let docs: Vec<_> = head.toc_docs()?.into_iter().flatten().collect();
         let package = head.package(&docs, &names, Vec::new());
         package.ensure_editable()?;
-        let current = head.summary().cover.clone();
+        let current = head.cover();
         let facts = match details.cover {
             CoverChange::Remove => cover_facts(&head, &package, current.as_ref(), &self.limits)?,
             CoverChange::Keep | CoverChange::Set(_) => CoverFacts::default(),

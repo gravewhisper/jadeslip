@@ -2,9 +2,9 @@ use super::toc_edit::DocEdits;
 use super::{Package, clean_title, encode_text, with_ws, ws_start, xml_escape};
 use crate::book::Reader;
 use crate::chapter::decode_source;
-use crate::cover::{CoverRef, ValidatedImage};
+use crate::cover::{CoverRef, ValidatedImage, page_pictures};
 use crate::markup::{
-    Attr, Event, SourceEdit, Span, attr_value, decode_attr, decode_text, local_name, scan, splice,
+    Attr, Event, SourceEdit, Span, decode_attr, decode_text, local_name, scan, splice,
 };
 use crate::package::{TocSource, percent_encode_path, resolve_href};
 use crate::zip::{EntryName, ReadAt};
@@ -780,45 +780,9 @@ pub(crate) fn is_cover_only(
     covers: &HashSet<EntryName>,
     limits: &Limits,
 ) -> bool {
-    let Ok(scanned) = scan(source, limits) else {
-        return false;
-    };
-    let mut in_body = false;
-    let mut pictures = 0;
-    for event in &scanned.events {
-        match event {
-            Event::Open {
-                name: tag, attrs, ..
-            } => {
-                let local = local_name(tag).to_ascii_lowercase();
-                if local == "body" {
-                    in_body = true;
-                }
-                if !in_body {
-                    continue;
-                }
-                let target = match local.as_str() {
-                    "img" => attr_value(attrs, "src"),
-                    "image" => attr_value(attrs, "href"),
-                    "video" | "audio" | "iframe" | "object" | "embed" | "canvas" | "math"
-                    | "input" | "textarea" | "select" | "button" => return false,
-                    _ => None,
-                };
-                if let Some(target) = target {
-                    match resolve_href(name, &target) {
-                        Ok(Some(file)) if covers.contains(&file) => pictures += 1,
-                        _ => return false,
-                    }
-                }
-            }
-            Event::Text { raw, .. } if in_body && !decode_text(raw).trim().is_empty() => {
-                return false;
-            }
-            Event::CData { .. } if in_body => return false,
-            _ => {}
-        }
-    }
-    pictures > 0
+    page_pictures(source, name, limits).is_some_and(|pictures| {
+        !pictures.is_empty() && pictures.iter().all(|file| covers.contains(file))
+    })
 }
 
 impl<R: ReadAt> Reader<R> {
@@ -831,7 +795,7 @@ impl<R: ReadAt> Reader<R> {
                 .map(Element::shown)
                 .unwrap_or_default(),
             creators: opf.authors().into_iter().map(Element::shown).collect(),
-            cover: self.summary().cover.is_some(),
+            cover: self.cover().is_some(),
         })
     }
 }

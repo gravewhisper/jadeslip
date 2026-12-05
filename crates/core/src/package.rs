@@ -60,6 +60,7 @@ pub(crate) struct SpineRef {
 
 pub(crate) struct GuideRef {
     pub(crate) href: String,
+    pub(crate) cover: bool,
     pub(crate) span: Span,
 }
 
@@ -210,7 +211,13 @@ impl OpfDoc {
                         }
                         (Section::Guide, "reference") => {
                             if let Some(href) = attr_value(attrs, "href") {
-                                doc.guide.push(GuideRef { href, span: *span });
+                                let cover = attr_value(attrs, "type")
+                                    .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("cover"));
+                                doc.guide.push(GuideRef {
+                                    href,
+                                    cover,
+                                    span: *span,
+                                });
                             }
                         }
                         _ => {}

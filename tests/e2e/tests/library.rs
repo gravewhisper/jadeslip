@@ -2327,7 +2327,7 @@ fn a_shelf_of_two_hundred_books_scrolls_smoothly() {
                 "write_point": null,
                 "added_at": 1_700_000_000_000_u64 + u64::from(index),
                 "touched_at": 1_700_000_000_000_u64 + u64::from(index) * 3_600_000,
-                "cover": {"file": "x", "found": "absent", "reader": 1},
+                "cover": {"file": "x", "found": "absent", "reader": 2},
             });
             (key, entry)
         })
@@ -2910,7 +2910,7 @@ fn editing_details_from_the_shelf_writes_the_book_and_the_shelf_follows_at_once(
         jadeslip_core::DEFAULT_LIMITS,
     )
     .unwrap();
-    assert!(reader.summary().cover.is_none(), "the book has no cover");
+    assert!(reader.cover().is_none(), "the book has no cover");
     let (title, authors, _) = calibre_reads(&shelved, &dir);
     assert_eq!(
         (title.as_str(), authors.as_str()),

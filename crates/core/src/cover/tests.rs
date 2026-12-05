@@ -157,11 +157,7 @@ fn jpeg(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn cover_entry(reader: &Reader) -> Option<String> {
-    reader
-        .summary()
-        .cover
-        .as_ref()
-        .map(|cover| cover.entry.as_str().to_owned())
+    reader.cover().map(|cover| cover.entry.as_str().to_owned())
 }
 
 fn thumbnail_size(reader: &Reader) -> Option<(u32, u32)> {
@@ -644,7 +640,7 @@ fn real_book_covers_are_found_and_shrunk() {
     let (mut found, mut shrunk, mut slowest) = (0, 0, 0.0f64);
     for path in &paths {
         let reader = Reader::open(File::open(path).unwrap(), DEFAULT_LIMITS).unwrap();
-        found += usize::from(reader.summary().cover.is_some());
+        found += usize::from(reader.cover().is_some());
         let started = std::time::Instant::now();
         if let Some(size) = thumbnail_size(&reader) {
             assert!(size.0 <= 400 && size.1 <= 600);

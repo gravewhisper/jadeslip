@@ -108,7 +108,7 @@ pub enum CoverFound {
     Thumbnail,
 }
 
-const COVER_READER: u32 = 1;
+const COVER_READER: u32 = 2;
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct CoverStamp {

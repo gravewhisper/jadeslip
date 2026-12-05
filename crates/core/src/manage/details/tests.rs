@@ -794,12 +794,8 @@ fn a_new_cover_replaces_the_old_picture_in_place_in_its_own_format() {
     );
     let reader = book.read();
     assert_eq!(
-        reader
-            .summary()
-            .cover
-            .as_ref()
-            .map(|cover| cover.entry.as_str()),
-        Some("OEBPS/Images/art.png")
+        reader.cover().map(|cover| cover.entry.as_str().to_owned()),
+        Some("OEBPS/Images/art.png".to_owned())
     );
     assert!(reader.cover_thumbnail().is_some());
     assert_clean(&scratch.book());
@@ -874,7 +870,7 @@ fn a_cover_on_a_coverless_book_is_declared_for_both_reader_generations() {
             (20, 30, ImageFormat::Png)
         );
         let reader = book.read();
-        assert!(reader.summary().cover.is_some(), "{version}");
+        assert!(reader.cover().is_some(), "{version}");
         assert!(reader.details().unwrap().cover, "{version}");
         if version == "2.0" {
             assert_clean(&scratch.book());
@@ -922,11 +918,9 @@ fn a_cover_named_only_by_the_old_meta_gains_the_epub3_property() {
     );
     assert_eq!(
         book.read()
-            .summary()
-            .cover
-            .as_ref()
-            .map(|cover| cover.entry.as_str()),
-        Some("other.png")
+            .cover()
+            .map(|cover| cover.entry.as_str().to_owned()),
+        Some("other.png".to_owned())
     );
     book.edit_details(&details(
         "T",
@@ -1094,7 +1088,7 @@ fn removing_a_cover_drops_the_picture_its_page_and_every_pointer() {
     assert!(nav_text.contains("bodymatter"));
     assert!(!text_of(&scratch.book(), "toc.ncx").contains("cover.xhtml"));
     let reader = book.read();
-    assert_eq!(reader.summary().cover, None);
+    assert_eq!(reader.cover(), None);
     assert!(!reader.details().unwrap().cover);
     assert_clean(&scratch.book());
 }
@@ -1112,7 +1106,7 @@ fn removing_a_cover_keeps_a_picture_another_page_shows() {
     assert!(opf.contains("<item id=\"cov\" href=\"images/cover.jpg\" media-type=\"image/jpeg\"/>"));
     assert!(!opf.contains("name=\"cover\""));
     assert!(!opf.contains("<guide>"));
-    assert_eq!(book.read().summary().cover, None);
+    assert_eq!(book.read().cover(), None);
     assert_clean(&scratch.book());
 }
 
@@ -1162,7 +1156,7 @@ fn removing_an_epub2_cover_cuts_its_svg_page_and_keeps_other_guide_entries() {
             ("OEBPS/Text/c2.xhtml", CHAPTER),
         ],
     );
-    assert!(book.read().summary().cover.is_some());
+    assert!(book.read().cover().is_some());
     book.edit_details(&details("T", vec![], CoverChange::Remove))
         .unwrap();
     let expected = package(
@@ -1195,7 +1189,7 @@ fn removing_an_epub2_cover_cuts_its_svg_page_and_keeps_other_guide_entries() {
         points,
         ["id=\"p1\" playOrder=\"1\"", "id=\"p2\" playOrder=\"2\""]
     );
-    assert_eq!(book.read().summary().cover, None);
+    assert_eq!(book.read().cover(), None);
     assert_clean(&scratch.book());
 }
 
@@ -1248,7 +1242,7 @@ fn set_then_remove_returns_the_package_byte_equal_and_revert_leaves_no_orphans()
     book.edit_details(&details("T", vec![], CoverChange::Remove))
         .unwrap();
     assert_eq!(entries(&scratch.book()), original);
-    assert_eq!(book.read().summary().cover, None);
+    assert_eq!(book.read().cover(), None);
 }
 
 #[test]
@@ -1487,7 +1481,7 @@ fn stage(book: &Path, kept: &Path, start: &Stage) -> (usize, bool) {
     );
     assert!(found.covers <= 1);
     let reader = crate::Reader::open(File::open(kept).unwrap(), DEFAULT_LIMITS).unwrap();
-    (entries(kept).len(), reader.summary().cover.is_some())
+    (entries(kept).len(), reader.cover().is_some())
 }
 
 #[test]

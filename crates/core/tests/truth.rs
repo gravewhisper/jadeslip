@@ -427,8 +427,8 @@ fn fingerprint_depends_on_the_package_and_not_on_the_file_path() {
 #[test]
 fn cover_and_spine_size_come_from_the_directory() {
     let reader = open("large-h1-div-br").unwrap();
-    let cover = reader.summary().cover.clone().expect("cover-image item");
+    let cover = reader.cover().expect("cover-image item");
     assert_eq!(cover.entry.as_str(), "OEBPS/Images/cover.png");
     assert!(reader.summary().inflated_spine_bytes > 100_000_000);
-    assert!(open("toc-none").unwrap().summary().cover.is_none());
+    assert!(open("toc-none").unwrap().cover().is_none());
 }

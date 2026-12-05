@@ -85,7 +85,7 @@ MUTATIONS = [
     ("a new author drops the kept role", DETAILS, "let (extra, meta) = match role {", "let (extra, meta) = match &NewRole::Plain {", CORE, "manage::details::tests::a_new_author_carries"),
     ("a removed author keeps its refines", DETAILS, "        } else {\n            opf.cut_refines(source, id, &[], edits);\n        }", "        } else {\n            let _ = id;\n        }", CORE, "manage::details::tests::reordering_adding"),
     ("a removed cover leaves its file", DETAILS, "plan.drops.push(file);", "let _ = file;", CORE, "manage::details::tests::removing_a_cover_drops"),
-    ("a cover page stays after its cover goes", DETAILS, "    pictures > 0\n}", "    false\n}", CORE, "manage::details::tests::removing_a_cover_drops"),
+    ("a cover page stays after its cover goes", DETAILS, "!pictures.is_empty() && pictures.iter().all(|file| covers.contains(file))", "!pictures.is_empty() && false", CORE, "manage::details::tests::removing_a_cover_drops"),
     ("a picture another page shows is deleted", DETAILS, "let shared = file.as_ref().is_some_and(&keep);", "let shared = false;", CORE, "manage::details::tests::removing_a_cover_keeps"),
     ("a set cover leaves a second cover item", DETAILS, "set_properties(source, item, Some(at) == target, edits);", "let _ = (at, item);", CORE, "manage::details::tests::two_cover_items"),
     ("a removed cover page shifts playOrder twice", PLAN, "        number += 1;\n        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {", "        number += 1;\n        let number = number - 1;\n        if toc.source[span.range()].trim().parse::<u64>().ok() != Some(number) {", CORE, "manage::details::tests::removing_an_epub2_cover"),

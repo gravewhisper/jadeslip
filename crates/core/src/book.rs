@@ -1,6 +1,6 @@
 use crate::CancelToken;
 use crate::canon::Traced;
-use crate::cover::{CoverRef, find_cover, has_property};
+use crate::cover::has_property;
 use crate::chapter::{BlockLayout, ChapterModel, VisibleText, decode_and_model, decode_source};
 use crate::css::sanitize_stylesheet;
 use crate::edit::{BlockEdits, ChapterPlan, plan_chapter};
@@ -87,7 +87,6 @@ pub struct BookSummary {
     pub fingerprint: Fingerprint,
     pub linear_chapters: u32,
     pub inflated_spine_bytes: u64,
-    pub cover: Option<CoverRef>,
 }
 
 pub struct ChapterRow {
@@ -180,7 +179,6 @@ impl<R: ReadAt> Reader<R> {
             spine_items.push(item.map(|item| item as u32));
         }
 
-        let cover = find_cover(&opf, &hrefs, &by_id, &zip);
         let mut resources = HashMap::new();
         let mut nav_entry = None;
         let mut ncx_entry = None;
@@ -216,7 +214,6 @@ impl<R: ReadAt> Reader<R> {
             fingerprint,
             linear_chapters: next_ordinal,
             inflated_spine_bytes,
-            cover,
         };
         Ok(Reader {
             source,
@@ -246,6 +243,10 @@ impl<R: ReadAt> Reader<R> {
 
     pub(crate) fn source(&self) -> &R {
         &self.source
+    }
+
+    pub(crate) fn opf_name(&self) -> &EntryName {
+        &self.opf_name
     }
 
     pub fn language(&self) -> Option<&str> {
