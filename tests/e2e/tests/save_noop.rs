@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 const INSTALL: &str = r"(async()=>{
   const main = await import('/main.js');
   const textmap = await import('/textmap.js');
+  const paragraphs = await import('/paragraphs.js');
   const host = document.getElementById('book-host');
   const notice = document.getElementById('notice');
   const serializer = new XMLSerializer();
@@ -26,6 +27,7 @@ const INSTALL: &str = r"(async()=>{
   window.__mount = async (ix) => {
     await main.goTo(ix);
     if (notice.classList.contains('error') && !notice.hidden) return { failed: true };
+    paragraphs.unshapeParagraphs(host.shadowRoot.querySelector('.ss-book'));
     return { xml: [...textmap.blocksOf(host.shadowRoot)].map((block) => serializer.serializeToString(block)) };
   };
   const place = (node, offset) => {

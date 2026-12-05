@@ -47,10 +47,20 @@ function splitBreaks(parent, wrappers) {
   }));
 }
 
+function keepingSelection(root, move) {
+  const selection = document.getSelection();
+  const [range] = selection.rangeCount > 0 ? selection.getComposedRanges({ shadowRoots: [root.getRootNode()] }) : [];
+  move();
+  if (range && root.contains(range.startContainer) && root.contains(range.endContainer)) {
+    selection.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset);
+  }
+}
+
 export function shapeParagraphs(root) {
   if (shapes.has(root)) return;
   const wrappers = [];
-  for (const parent of new Set([...root.querySelectorAll('br')].map((node) => node.parentElement))) splitBreaks(parent, wrappers);
+  const parents = new Set([...root.querySelectorAll('br')].map((node) => node.parentElement));
+  keepingSelection(root, () => { for (const parent of parents) splitBreaks(parent, wrappers); });
   const paragraphs = [...root.querySelectorAll('p')];
   const empty = paragraphs.filter((node) => !/\S/.test(node.textContent) && !node.querySelector(MEDIA));
   const spacers = empty.length * 5 > paragraphs.length ? empty.map((node) => [node, node.getAttribute('class')]) : [];
@@ -62,7 +72,7 @@ export function unshapeParagraphs(root) {
   const shape = shapes.get(root);
   if (!shape) return;
   shapes.delete(root);
-  for (const wrapper of shape.wrappers) wrapper.replaceWith(...wrapper.childNodes);
+  keepingSelection(root, () => { for (const wrapper of shape.wrappers) wrapper.replaceWith(...wrapper.childNodes); });
   for (const [node, before] of shape.spacers) {
     if (before === null) node.removeAttribute('class');
     else node.setAttribute('class', before);

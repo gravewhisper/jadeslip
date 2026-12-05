@@ -176,7 +176,7 @@ function showPosition(shown) {
 function showChapter(next, fragment, keepScroll = false, atEnd = false) {
   const top = scroller.scrollTop;
   const shadow = mountChapter(host, next);
-  if (!session) shapeParagraphs(shadow.querySelector('.ss-body'));
+  if (!session) shapeParagraphs(shadow.querySelector('.ss-book'));
   chapter = next;
   marks.forgetSelection();
   clearNotice();
@@ -390,8 +390,8 @@ function setLook(look, lead = undefined) {
     saveButton.hidden = !editLook;
     if (!editLook) failbar.hidden = true;
     pages.setEditing(editLook);
-    const body = host.shadowRoot?.querySelector('.ss-body');
-    if (body) (editLook || session ? unshapeParagraphs : shapeParagraphs)(body);
+    const book = host.shadowRoot?.querySelector('.ss-book');
+    if (book) (editLook || session ? unshapeParagraphs : shapeParagraphs)(book);
   };
   if (pages.flipsFor(editLook)) places.keep(change, lead);
   else withSteadyText(change);

@@ -9,6 +9,7 @@ use std::path::Path;
 const INSTALL: &str = r"(async()=>{
   const main = await import('/main.js');
   const textmap = await import('/textmap.js');
+  const paragraphs = await import('/paragraphs.js');
   const host = document.getElementById('book-host');
   const notice = document.getElementById('notice');
   const serializer = new XMLSerializer();
@@ -16,15 +17,14 @@ const INSTALL: &str = r"(async()=>{
     await main.goTo(ix);
     if (notice.classList.contains('error') && !notice.hidden) return { failed: true };
     const blocks = [...textmap.blocksOf(host.shadowRoot)];
-    return {
-      units: blocks.map((block) => {
-        let text = '';
-        textmap.walkBlock(block, (run) => { text += run; }, () => { text += '￿'; });
-        return text;
-      }),
-      lengths: blocks.map(textmap.blockLength),
-      xml: blocks.map((block) => serializer.serializeToString(block)),
-    };
+    const units = blocks.map((block) => {
+      let text = '';
+      textmap.walkBlock(block, (run) => { text += run; }, () => { text += '￿'; });
+      return text;
+    });
+    const lengths = blocks.map(textmap.blockLength);
+    paragraphs.unshapeParagraphs(host.shadowRoot.querySelector('.ss-book'));
+    return { units, lengths, xml: blocks.map((block) => serializer.serializeToString(block)) };
   };
   return true;
 })()";

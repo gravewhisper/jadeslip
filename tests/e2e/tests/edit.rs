@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 const INSTALL: &str = r"(async()=>{
   const main = await import('/main.js');
   const ipc = await import('/ipc.js');
+  const map = await import('/textmap.js');
   const host = document.getElementById('book-host');
   const element = (id) => document.getElementById(id);
   const scroller = element('scroller');
@@ -75,14 +76,15 @@ const INSTALL: &str = r"(async()=>{
       if (!range) return null;
       return { node: range.startContainer.nodeName, offset: range.startOffset, collapsed: range.collapsed, inside: shadow().contains(range.startContainer) };
     },
-    anchorY: () => {
-      const [range] = document.getSelection().getComposedRanges({ shadowRoots: [shadow()] });
-      const probe = document.createRange();
-      probe.setStart(range.startContainer, range.startOffset);
-      const box = probe.getClientRects()[0] ?? (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement).getBoundingClientRect();
-      return box.top;
-    },
     textY: () => host.getBoundingClientRect().top,
+    keepTopLine: () => { window.__kept = map.pointAtTop(root(), scroller.getBoundingClientRect().top); return map.topOfPoint(root(), window.__kept); },
+    keptY: () => map.topOfPoint(root(), window.__kept),
+    caretPoint: () => {
+      const [range] = document.getSelection().getComposedRanges({ shadowRoots: [shadow()] });
+      const at = range.startContainer;
+      const block = (at.nodeType === 1 ? at : at.parentElement).closest('[data-ss-b]');
+      return { block: block.getAttribute('data-ss-b'), units: map.unitsBefore(block, at, range.startOffset) };
+    },
     scrollTo: (ratio) => { scroller.scrollTop = scroller.scrollHeight * ratio; return scroller.scrollTop; },
     buttonAt: (id) => {
       const box = element(id).getBoundingClientRect();
@@ -323,27 +325,27 @@ fn e_type_esc_changes_only_the_typed_bytes_and_keeps_the_place() {
     app.js("window.__t.scrollTo(0.4)");
     frames(&mut app);
     let read_scroll = status(&mut app)["scroll"].as_f64().unwrap();
-    let read_y = app.js("window.__t.textY()").as_f64().unwrap();
+    let read_y = app.js("window.__t.keepTopLine()").as_f64().unwrap();
     app.key(u32::from('e'));
     until(&mut app, "Edit after E", IN_EDIT);
     frames(&mut app);
-    let edit_y = app.js("window.__t.textY()").as_f64().unwrap();
+    let edit_y = app.js("window.__t.keptY()").as_f64().unwrap();
     let edit_scroll = status(&mut app)["scroll"].as_f64().unwrap();
     println!("text moved on entering Edit: {} px", edit_y - read_y);
     assert!(
         (edit_y - read_y).abs() <= 1.0,
         "text stays still entering Edit"
     );
-    let caret_y = app.js("window.__t.anchorY()").as_f64().unwrap();
     let toolbar = app.js("window.__t.status().toolbar");
     assert_eq!(toolbar, json!(true));
     app.type_text("qzjx");
     until(&mut app, "dirty after typing", DIRTY);
+    let typed_at = app.js("window.__t.caretPoint()");
     app.key(KEY_ESCAPE);
     until(&mut app, "Read after Esc", IN_READ);
     frames(&mut app);
     let after = status(&mut app);
-    let back_y = app.js("window.__t.textY()").as_f64().unwrap();
+    let back_y = app.js("window.__t.keptY()").as_f64().unwrap();
     println!(
         "scroll read {read_scroll} edit {edit_scroll} after {} text y read {read_y} after {back_y}",
         after["scroll"]
@@ -354,10 +356,10 @@ fn e_type_esc_changes_only_the_typed_bytes_and_keeps_the_place() {
     );
     assert_eq!(after["fail"], json!(""));
     assert_eq!(save_calls(&mut app), 1);
-    let caret_after = app.js("window.__t.anchorY()").as_f64().unwrap();
-    assert!(
-        (caret_after - caret_y).abs() <= (edit_y - read_y).abs() + 40.0,
-        "the caret stays on its line"
+    assert_eq!(
+        app.js("window.__t.caretPoint()"),
+        typed_at,
+        "the caret stays on its text"
     );
     app.close();
     let old = chapter_bytes(&before, ix);
