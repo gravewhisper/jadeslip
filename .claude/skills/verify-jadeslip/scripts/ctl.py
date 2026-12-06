@@ -23,9 +23,9 @@ KEYS = {
     "PageDown": 0xFF56,
     "Home": 0xFF50,
     "End": 0xFF57,
-    "F11": 0xFFC8,
     "Space": 0x20,
 }
+KEYS.update({f"F{n}": 0xFFBE + n - 1 for n in range(1, 13)})
 MASKS = {"shift": 1, "ctrl": 4, "alt": 8}
 
 USAGE = """usage: ctl.sh <command> [args]
@@ -38,8 +38,10 @@ USAGE = """usage: ctl.sh <command> [args]
   click-at X Y               real GDK click at a point
   right-click SEL            real GDK right click
   dblclick SEL               real GDK double click
+  wheel SEL up|down [N] [ctrl] [shift]
+                             N real wheel steps (default 1) over the element, with keys held
   type TEXT                  real key events, one per character, into the focused element
-  key NAME [ctrl] [shift]    Enter Escape Tab Backspace Delete Left Up Right Down PageUp PageDown Home End F11 Space, or one character
+  key NAME [ctrl] [shift]    Enter Escape Tab Backspace Delete Left Up Right Down PageUp PageDown Home End F1-F12 Space, or one character
   shot NAME                  PNG of the visible window into evidence/NAME.png
   keep PATH [NAME]           copy a file or folder from the run (data/..., books/...) into evidence/
   drop PATH...               hand files to the window as a drag and drop would
@@ -245,6 +247,17 @@ def main(argv):
         control.op(payload)
         holding = f" holding {'+'.join(held)}" if held else ""
         journal(run, f"{command} {args[0]}{holding} at {box['x']:.0f},{box['y']:.0f} ({box['tag']}#{box['id']} {box['text'][:40]!r})")
+        return 0
+    if command == "wheel":
+        box = find(control, args[0])
+        if len(args) < 2 or args[1] not in ("up", "down"):
+            sys.exit("ctl: wheel takes SEL up|down [N] [ctrl] [shift]")
+        rest = args[2:]
+        steps = int(rest.pop(0)) if rest and rest[0].isdigit() else 1
+        state = sum(MASKS[mod] for mod in rest)
+        control.op({"op": "wheel", "x": box["x"], "y": box["y"], "steps": steps, "state": state, "up": args[1] == "up"})
+        holding = f" holding {'+'.join(rest)}" if rest else ""
+        journal(run, f"wheel {args[0]} {args[1]} {steps}{holding} at {box['x']:.0f},{box['y']:.0f}")
         return 0
     if command == "click-at":
         control.op({"op": "click", "x": float(args[0]), "y": float(args[1])})

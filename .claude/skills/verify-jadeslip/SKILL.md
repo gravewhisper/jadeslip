@@ -49,6 +49,10 @@ $S/ctl.sh click 'book:text=Duplication'       inside the book (it renders in #bo
 $S/ctl.sh click '#toc-list .row' ctrl         with Ctrl (or shift) held through the press and release
 $S/ctl.sh type 'duplication'                  key events into whatever has focus
 $S/ctl.sh key Escape | key e | key s ctrl     named keys or one character, with ctrl/shift/alt
+$S/ctl.sh key F3 shift                         F1 to F12 too
+$S/ctl.sh dblclick 'book:p'                   real double click, which enters Edit on book text
+$S/ctl.sh right-click 'text=Cover Epub3'      real right click, which opens a shelf card's book menu
+$S/ctl.sh wheel '#scroller' up 2 ctrl          real wheel steps over an element, with keys held (Ctrl zooms the text)
 $S/ctl.sh wait "document.getElementById('search-action').textContent === 'Rerun'" 30
 $S/ctl.sh eval "document.getElementById('where-title').textContent"
 $S/ctl.sh shot 02-results                     evidence/02-results.png (1256x750 window)
@@ -58,7 +62,7 @@ $S/ctl.sh save-answer /abs/out.epub           pre-answers the next native save d
 $S/ctl.sh state                               app-side url, windows, fullscreen, zoom, phases
 ```
 
-- `click` refuses an element that is hidden, outside the window, or covered by another element, and names what covers it. Act as a user would to get it into view: scroll, close the dialog, open the pane.
+- `click` refuses an element that is hidden, outside the window, or covered by another element, and names what covers it. Act as a user would to get it into view: scroll with `wheel`, close the dialog, open the pane. `book:<sel>` and `text=<label>` resolve to the first match in document order, which may be off screen or a different element with the same text; prefer an id or a scoped class.
 - Prefer stable handles: element ids from `app/ui/index.html` (`#toggle-search`, `#search-input`, `#mode-edit`, `#save`, `#toggle-comfort`, `#go-library`, `#next`), aria-labels through `text=`, and classes the e2e suites rely on (`.result`, `.card`, `.trow`).
 - Read state from the DOM with `eval`. Use `wait` instead of `sleep`: the app is async (searches stream in batches, saves land after Escape).
 - `drop` and `save-answer` are e2e seams. Native file pickers (`#shelf-open`, `#shelf-add`, Export) cannot be driven headless, so a proof that uses either must say so.
