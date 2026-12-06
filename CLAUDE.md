@@ -31,7 +31,7 @@ Logs land in `target/verify/<time>-<mode>/<step>.log`; read them before guessing
 
 - `quick` fails if local `rustc` differs from the toolchain pinned in `.github/workflows/ci.yml`. Moving Rust means changing that pin and fixing new clippy lints in the same commit.
 - Tests that need real books read `fixtures/real/*.epub` (gitignored, owner-supplied). In a worktree, `verify.sh` copies them from the main checkout or from `SS_FIXTURES=<abs path>`.
-- UI logic tests are `tests/ui/*.test.mjs`, run with `node --test` from `tests/e2e/tests/ui_node.rs` (a new test file must be added to that list).
+- UI logic tests are `tests/ui/*.test.mjs`, run with `node --test` from the fixed list in `tests/e2e/tests/ui_node.rs`. A new test file runs only once it is added to that list, and `tests/mutants.py` reads the same list.
 - `main` is not rustfmt-clean: format only the files you touch, never the whole crate.
 
 ## Architecture
