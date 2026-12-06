@@ -1,5 +1,5 @@
 {
- "sync_commit": "a199669c36183a2b16e1c37bec838a225cf69e11",
+ "sync_commit": "8cd6d5105183ac566b7e1723396c42d675d60f41",
  "items": [
   {
    "file": "crates/core/src/commit.rs",
