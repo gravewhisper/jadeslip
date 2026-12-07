@@ -679,7 +679,7 @@ impl<'e, 's, 'c> Walk<'e, 's, 'c> {
         self.in_block = true;
         match self.layout.blocks[self.next_block].kind {
             BlockKind::Element => self.pending_mark = Some(self.next_block as u32),
-            BlockKind::BodyInner => {
+            BlockKind::Loose => {
                 if self.layout.blocks.len() == 1 && self.out.is_empty() {
                     self.root_is_block = true;
                 } else {

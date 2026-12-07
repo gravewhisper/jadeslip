@@ -41,7 +41,7 @@ pub(crate) struct Block {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum BlockKind {
     Element,
-    BodyInner,
+    Loose,
 }
 
 const SNIFF_WINDOW: usize = 64 << 10;
@@ -274,15 +274,48 @@ fn declaration_fix(
     })
 }
 
+#[derive(Clone, Copy)]
+struct Run {
+    first: u32,
+    last: u32,
+    start: u32,
+    end: u32,
+}
+
+struct Container {
+    open: u32,
+    start: u32,
+    inner: u32,
+    first_block: u32,
+    has_inline: bool,
+    is_root: bool,
+    splittable: bool,
+    run: Option<Run>,
+    runs: Vec<Run>,
+}
+
+impl Container {
+    fn new(open: u32, start: u32, inner: u32, first_block: usize, is_root: bool) -> Container {
+        Container {
+            open,
+            start,
+            inner,
+            first_block: first_block as u32,
+            has_inline: false,
+            is_root,
+            splittable: true,
+            run: None,
+            runs: Vec::new(),
+        }
+    }
+
+    fn end_run(&mut self) {
+        self.runs.extend(self.run.take());
+    }
+}
+
 enum Frame {
-    Container {
-        open: u32,
-        start: u32,
-        inner: u32,
-        first_block: u32,
-        has_inline: bool,
-        is_root: bool,
-    },
+    Container(Container),
     Transparent,
 }
 
@@ -293,15 +326,94 @@ struct LayoutWalk {
     skip: u32,
     leaf_open: Option<u32>,
     leaf_start: u32,
+    inline_open: bool,
 }
 
 impl LayoutWalk {
-    fn mark_inline(&mut self) {
-        for frame in self.frames.iter_mut().rev() {
-            if let Frame::Container { has_inline, .. } = frame {
-                *has_inline = true;
-                return;
+    fn container(&mut self) -> Option<&mut Container> {
+        self.frames.iter_mut().rev().find_map(|frame| match frame {
+            Frame::Container(container) => Some(container),
+            Frame::Transparent => None,
+        })
+    }
+
+    fn inline(&mut self, ix: u32, span: Span) {
+        let Some(container) = self.container() else {
+            return;
+        };
+        container.has_inline = true;
+        match &mut container.run {
+            Some(run) => {
+                run.last = ix;
+                run.end = span.end;
             }
+            None => {
+                container.run = Some(Run {
+                    first: ix,
+                    last: ix,
+                    start: span.start,
+                    end: span.end,
+                })
+            }
+        }
+    }
+
+    fn end_run(&mut self) {
+        if let Some(container) = self.container() {
+            container.end_run();
+        }
+    }
+
+    fn push(&mut self, span: Span, kind: BlockKind, range: Range<u32>) {
+        self.blocks.push(Block { span, kind });
+        self.ranges.push(range);
+    }
+
+    fn close(&mut self, mut container: Container, open: u32, close: Span) {
+        container.end_run();
+        if !container.has_inline {
+            return;
+        }
+        let first = container.first_block as usize;
+        if container.splittable && self.blocks.len() > first {
+            for run in &container.runs {
+                self.push(
+                    Span::new(run.start as usize, run.end as usize),
+                    BlockKind::Loose,
+                    run.first..run.last + 1,
+                );
+            }
+            let mut placed: Vec<(Block, Range<u32>)> = self
+                .blocks
+                .drain(first..)
+                .zip(self.ranges.drain(first..))
+                .collect();
+            placed.sort_by_key(|(block, _)| block.span.start);
+            for (block, range) in placed {
+                self.push(block.span, block.kind, range);
+            }
+            return;
+        }
+        self.blocks.truncate(first);
+        self.ranges.truncate(first);
+        if container.is_root {
+            self.push(
+                Span {
+                    start: container.inner,
+                    end: close.start,
+                },
+                BlockKind::Loose,
+                container.open + 1..open,
+            );
+        } else {
+            self.push(
+                Span {
+                    start: container.start,
+                    end: close.end,
+                },
+                BlockKind::Element,
+                container.open..open + 1,
+            );
         }
     }
 }
@@ -309,19 +421,13 @@ impl LayoutWalk {
 impl BlockLayout {
     pub(crate) fn build(events: &[Event<'_>], source: &str) -> (BlockLayout, Vec<Range<u32>>) {
         let mut walk = LayoutWalk {
-            frames: vec![Frame::Container {
-                open: 0,
-                start: 0,
-                inner: 0,
-                first_block: 0,
-                has_inline: false,
-                is_root: true,
-            }],
+            frames: vec![Frame::Container(Container::new(0, 0, 0, 0, true))],
             blocks: Vec::new(),
             ranges: Vec::new(),
             skip: 0,
             leaf_open: None,
             leaf_start: 0,
+            inline_open: false,
         };
         let mut body_inner = Span::new(0, source.len());
         let mut body_open = None;
@@ -354,17 +460,20 @@ impl BlockLayout {
                     } => walk.skip += 1,
                     Event::Close { span, .. } => {
                         walk.skip -= 1;
-                        if walk.skip == 0
-                            && let Some(open) = walk.leaf_open.take()
-                        {
-                            walk.blocks.push(Block {
-                                span: Span {
-                                    start: walk.leaf_start,
-                                    end: span.end,
-                                },
-                                kind: BlockKind::Element,
-                            });
-                            walk.ranges.push(open..ix + 1);
+                        if walk.skip == 0 {
+                            if let Some(open) = walk.leaf_open.take() {
+                                walk.push(
+                                    Span {
+                                        start: walk.leaf_start,
+                                        end: span.end,
+                                    },
+                                    BlockKind::Element,
+                                    open..ix + 1,
+                                );
+                            } else if walk.inline_open {
+                                walk.inline_open = false;
+                                walk.inline(ix, *span);
+                            }
                         }
                     }
                     _ => {}
@@ -373,9 +482,9 @@ impl BlockLayout {
             }
 
             match event {
-                Event::Text { raw, .. } | Event::CData { raw, .. } => {
+                Event::Text { raw, span } | Event::CData { raw, span } => {
                     if !raw.bytes().all(is_space) {
-                        walk.mark_inline();
+                        walk.inline(ix, *span);
                     }
                 }
                 Event::Other { .. } => {}
@@ -388,37 +497,39 @@ impl BlockLayout {
                     let local = local_name(name);
                     match class_of(local) {
                         ElementClass::Container if !self_closed => {
+                            walk.end_run();
                             let is_body = local.eq_ignore_ascii_case("body");
                             if is_body {
                                 body_open = Some(span.end);
                             }
-                            walk.frames.push(Frame::Container {
-                                open: ix,
-                                start: span.start,
-                                inner: span.end,
-                                first_block: walk.blocks.len() as u32,
-                                has_inline: false,
-                                is_root: is_body || local.eq_ignore_ascii_case("html"),
-                            });
+                            let first_block = walk.blocks.len();
+                            walk.frames.push(Frame::Container(Container::new(
+                                ix,
+                                span.start,
+                                span.end,
+                                first_block,
+                                is_body || local.eq_ignore_ascii_case("html"),
+                            )));
                         }
                         ElementClass::Container => {}
                         ElementClass::Unknown if !self_closed => {
+                            if let Some(container) = walk.container() {
+                                container.splittable = false;
+                            }
                             walk.frames.push(Frame::Transparent)
                         }
                         ElementClass::Unknown => {}
                         ElementClass::Inline => {
-                            walk.mark_inline();
+                            walk.inline(ix, *span);
                             if !self_closed {
                                 walk.skip = 1;
+                                walk.inline_open = true;
                             }
                         }
                         ElementClass::Block | ElementClass::Replaced => {
+                            walk.end_run();
                             if *self_closed {
-                                walk.blocks.push(Block {
-                                    span: *span,
-                                    kind: BlockKind::Element,
-                                });
-                                walk.ranges.push(ix..ix + 1);
+                                walk.push(*span, BlockKind::Element, ix..ix + 1);
                             } else {
                                 walk.skip = 1;
                                 walk.leaf_open = Some(ix);
@@ -433,64 +544,34 @@ impl BlockLayout {
                     }
                 }
                 Event::Close { span, .. } => {
-                    let Some(Frame::Container {
-                        open,
-                        start,
-                        inner,
-                        first_block,
-                        has_inline,
-                        is_root,
-                    }) = walk.frames.pop()
-                    else {
+                    let Some(Frame::Container(container)) = walk.frames.pop() else {
                         continue;
                     };
-                    if body_open == Some(inner) {
+                    if body_open == Some(container.inner) {
                         body_inner = Span {
-                            start: inner,
+                            start: container.inner,
                             end: span.start,
                         };
                     }
-                    if has_inline {
-                        walk.blocks.truncate(first_block as usize);
-                        walk.ranges.truncate(first_block as usize);
-                        if is_root {
-                            walk.blocks.push(Block {
-                                span: Span {
-                                    start: inner,
-                                    end: span.start,
-                                },
-                                kind: BlockKind::BodyInner,
-                            });
-                            walk.ranges.push(open + 1..ix);
-                        } else {
-                            walk.blocks.push(Block {
-                                span: Span {
-                                    start,
-                                    end: span.end,
-                                },
-                                kind: BlockKind::Element,
-                            });
-                            walk.ranges.push(open..ix + 1);
-                        }
-                    }
+                    walk.close(container, ix, *span);
                 }
             }
         }
 
-        if let Some(Frame::Container {
+        if let Some(Frame::Container(Container {
             has_inline: true,
             first_block,
             ..
-        }) = walk.frames.first()
+        })) = walk.frames.first()
         {
             let first_block = *first_block as usize;
             walk.blocks.truncate(first_block);
             walk.ranges.truncate(first_block);
-            walk.blocks.push(Block {
-                span: Span::new(0, source.len()),
-                kind: BlockKind::BodyInner,
-            });
-            walk.ranges.push(0..events.len() as u32);
+            walk.push(
+                Span::new(0, source.len()),
+                BlockKind::Loose,
+                0..events.len() as u32,
+            );
         }
 
         (

@@ -78,7 +78,7 @@ fn layout_partitions_on_the_real_book_shapes() {
             .iter()
             .map(|block| match block.kind {
                 BlockKind::Element => source[block.span.range()].to_owned(),
-                BlockKind::BodyInner => format!("body:{}", &source[block.span.range()]),
+                BlockKind::Loose => format!("loose:{}", &source[block.span.range()]),
             })
             .collect()
     };
@@ -90,15 +90,26 @@ fn layout_partitions_on_the_real_book_shapes() {
         kinds("<div><div><p>a</p></div><p>b</p></div>"),
         ["<p>a</p>", "<p>b</p>"]
     );
-    assert_eq!(
-        kinds("<div>text<p>a</p></div>"),
-        ["<div>text<p>a</p></div>"]
-    );
+    assert_eq!(kinds("<div>text<p>a</p></div>"), ["loose:text", "<p>a</p>"]);
     assert_eq!(
         kinds("<div><span>x</span></div>"),
         ["<div><span>x</span></div>"]
     );
-    assert_eq!(kinds("text<p>a</p>"), ["body:text<p>a</p>"]);
+    assert_eq!(kinds("text<p>a</p>"), ["loose:text", "<p>a</p>"]);
+    assert_eq!(kinds("a<br/>b"), ["loose:a<br/>b"]);
+    assert_eq!(
+        kinds("<h1>t</h1><p>a</p>\n  -notes <i>one</i>\n  -two\n<p>b</p>"),
+        [
+            "<h1>t</h1>",
+            "<p>a</p>",
+            "loose:\n  -notes <i>one</i>\n  -two\n",
+            "<p>b</p>"
+        ]
+    );
+    assert_eq!(
+        kinds("<p>a</p><foo>x</foo><p>b</p>"),
+        ["loose:<p>a</p><foo>x</foo><p>b</p>"]
+    );
     assert_eq!(
         kinds("<div><img src=\"x\"/></div><hr/>"),
         ["<img src=\"x\"/>", "<hr/>"]

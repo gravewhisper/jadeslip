@@ -312,7 +312,7 @@ fn parse_changes(
             BlockChange::Replace { of, xml } => {
                 let block = once(&mut seen, *of)?;
                 let mut new = canon_html(xml, context, limits)?;
-                if layout.blocks[block].kind == BlockKind::BodyInner {
+                if layout.blocks[block].kind == BlockKind::Loose {
                     new = strip_wrapper(new)?;
                 }
                 let old = traced.atoms(ranges[block].clone())?;

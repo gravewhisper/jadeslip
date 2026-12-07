@@ -318,9 +318,9 @@ fn within(span: Span, cut: Span) -> bool {
     span.start >= cut.start && span.start < cut.end
 }
 
-fn line_cut(line: Span, left: Edge, right: Edge, block: Span, kind: BlockKind) -> Option<Span> {
+fn line_cut(line: Span, left: Edge, right: Edge, block: Span) -> Option<Span> {
     match (left, right) {
-        (Edge::Block, Edge::Block) if kind == BlockKind::Element => Some(block),
+        (Edge::Block, Edge::Block) => Some(block),
         (_, Edge::Br(run)) => Some(Span {
             start: line.start,
             end: run.end,
@@ -403,7 +403,7 @@ impl Chapter {
                 }
                 (BlockKind::Element, [_, inner @ .., _]) => inner,
                 (BlockKind::Element, _) => &[],
-                (BlockKind::BodyInner, _) => all,
+                (BlockKind::Loose, _) => all,
             };
             let items = items(tokens(inner));
             for (ix, item) in items.iter().enumerate() {
@@ -416,8 +416,8 @@ impl Chapter {
                 };
                 let left = edge(ix.checked_sub(1).and_then(|at| items.get(at)));
                 let right = edge(items.get(ix + 1));
-                let cut = line_cut(*line, left, right, block.span, block.kind)
-                    .filter(|cut| balanced(all, *cut));
+                let cut =
+                    line_cut(*line, left, right, block.span).filter(|cut| balanced(all, *cut));
                 push(line.start, line.end, cut, false);
             }
         }

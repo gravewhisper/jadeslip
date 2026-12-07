@@ -168,6 +168,15 @@ fn a_repeated_title_matches_only_as_the_first_unit_under_a_real_heading() {
     assert!(!hit("Chapter 12: The Duel", "Chapter 12: The Feast"));
     assert!(!hit("Chapter 12: The Duel", "The duel began at dawn."));
     assert_eq!(
+        found(
+            "<h1>Chapter 87 – Second Level Of The Realm</h1><p>AST 0087 – Second Level of the Realm</p><p>Story.</p>\n  -leftover outline\n  -more outline\n<p>Story goes on.</p>"
+        ),
+        vec![(
+            CleanRule::Heading,
+            "AST 0087 – Second Level of the Realm".to_owned()
+        )]
+    );
+    assert_eq!(
         found("<p>Chapter 12: The Duel</p><p>The story goes on.</p>"),
         vec![]
     );
