@@ -1,7 +1,7 @@
 ---- MODULE BookHistory ----
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
-CONSTANTS MaxAppends, MaxCrashes, MaxPowerCuts, MaxExternal, MaxFlushFails, TornUnsynced, MaxPrunes, MaxHolds, Mutant
+CONSTANTS MaxAppends, MaxCrashes, MaxPowerCuts, MaxExternal, MaxFlushFails, TornUnsynced, MaxPrunes, MaxHolds, HistoryOnly, MaxReplaces, Mutant
 
 Entries == {"a", "b"}
 Contents == [a : {1, 2}, b : {0, 1}]
@@ -23,11 +23,13 @@ VARIABLES
     pc, view, idx, target, cur,
     nextId, appends, crashes, cuts, externals, fails,
     warned, vouched, clean,
-    oldLog, pending, prunes, pruned, untrusted, held, trusted
+    oldLog, pending, prunes, pruned, untrusted, held, trusted,
+    replaces, foreign
 
 vars == <<disk, bookCands, log, pc, view, idx, target, cur,
           nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean,
-          oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+          oldLog, pending, prunes, pruned, untrusted, held, trusted,
+          replaces, foreign>>
 
 Last(s) == s[Len(s)]
 Front(s) == SubSeq(s, 1, Len(s) - 1)
@@ -56,8 +58,10 @@ Min(S) == CHOOSE x \in S : \A y \in S : x <= y
 
 Copies(ix, k) ==
     IF k \notin DOMAIN ix.blobs THEN <<>>
-    ELSE IF Mutant = "first_copy" THEN SubSeq(ix.blobs[k], 1, 1)
+    ELSE IF Mutant = "first_copy" THEN SubSeq(ix.blobs[k], Len(ix.blobs[k]), Len(ix.blobs[k]))
     ELSE ix.blobs[k]
+
+Live(d) == IF ~HistoryOnly \/ Mutant = "ignore_live" THEN {} ELSE {d[e] : e \in Entries} \ {0}
 
 FrameOk(lg, p, k) ==
     /\ p <= Len(lg)
@@ -67,32 +71,33 @@ FrameOk(lg, p, k) ==
 
 Indexed(lg, ix, k) == \E i \in 1..Len(Copies(ix, k)) : FrameOk(lg, Copies(ix, k)[i], k)
 
-RECURSIVE ReadBack(_, _, _, _), ReadAt(_, _, _, _, _), FirstRead(_, _, _, _, _, _)
-ReadAt(lg, ix, p, k, depth) ==
+RECURSIVE ReadBack(_, _, _, _, _), ReadAt(_, _, _, _, _, _), NewestRead(_, _, _, _, _, _, _)
+ReadAt(lg, ix, p, k, depth, live) ==
     IF ~FrameOk(lg, p, k) THEN Bad
     ELSE LET f == lg[p]
          IN IF f.base = 0 THEN k
-            ELSE IF depth >= MaxChain THEN Bad
-            ELSE LET t == ReadBack(lg, ix, f.base, depth + 1)
+            ELSE LET t == IF f.base \in live THEN f.base
+                          ELSE IF depth >= MaxChain THEN Bad
+                          ELSE ReadBack(lg, ix, f.base, depth + 1, live)
                  IN IF t = Bad THEN Bad
                     ELSE IF t = f.from THEN k
                     ELSE IF Mutant = "wrong_base_unchecked" THEN Garbled
                     ELSE Bad
 
-FirstRead(lg, ix, cs, i, k, depth) ==
-    IF i > Len(cs) THEN Bad
-    ELSE LET r == ReadAt(lg, ix, cs[i], k, depth)
-         IN IF r # Bad THEN r ELSE FirstRead(lg, ix, cs, i + 1, k, depth)
+NewestRead(lg, ix, cs, i, k, depth, live) ==
+    IF i < 1 THEN Bad
+    ELSE LET r == ReadAt(lg, ix, cs[i], k, depth, live)
+         IN IF r # Bad THEN r ELSE NewestRead(lg, ix, cs, i - 1, k, depth, live)
 
-ReadBack(lg, ix, k, depth) == FirstRead(lg, ix, Copies(ix, k), 1, k, depth)
+ReadBack(lg, ix, k, depth, live) == NewestRead(lg, ix, Copies(ix, k), Len(Copies(ix, k)), k, depth, live)
 
 Pick(lg, ix, k) ==
     LET cs == Copies(ix, k)
-        good == {i \in 1..Len(cs) : ReadAt(lg, ix, cs[i], k, 0) # Bad}
+        good == {i \in 1..Len(cs) : ReadAt(lg, ix, cs[i], k, 0, {}) # Bad}
         ok == {i \in 1..Len(cs) : FrameOk(lg, cs[i], k)}
     IN cs[IF good # {} THEN Min(good) ELSE IF ok # {} THEN Min(ok) ELSE 1]
 
-ReadText(lg, ix, k) == IF k = 0 THEN 0 ELSE ReadBack(lg, ix, k, 0)
+ReadText(lg, ix, k) == IF k = 0 THEN 0 ELSE ReadBack(lg, ix, k, 0, Live(disk))
 
 Readable(lg, ix, k) == ReadText(lg, ix, k) # Bad
 
@@ -157,7 +162,7 @@ RestoreExact ==
 Restorable ==
     \A ix \in Views : LET pts == Shown(ix) IN
         \A j \in 1..Len(pts) : LET s == StateAt(pts, disk, j) IN
-            Trusted(pts, j) =>
+            Trusted(pts, j) /\ ~foreign =>
                 \A e \in DOMAIN s.known : s.known[e] # 0 => Readable(log, ix, s.known[e])
 
 NoPointLost ==
@@ -188,7 +193,7 @@ Ordered(S) ==
     IF S = {} THEN <<>>
     ELSE LET m == CHOOSE x \in S : \A y \in S : x <= y IN <<m>> \o Ordered(S \ {m})
 
-BlobSeq(S) == LET o == Ordered(S) IN [i \in 1..Len(o) |-> BlobFrame(o[i])]
+FrameSeq(S, pick) == LET o == Ordered(S) IN [i \in 1..Len(o) |-> pick[o[i]]]
 
 Kept(ix) == SubSeq(log, 1, ix.end)
 
@@ -229,6 +234,8 @@ Init ==
     /\ untrusted = {}
     /\ held = {}
     /\ trusted = {}
+    /\ replaces = 0
+    /\ foreign = FALSE
 
 Open ==
     /\ \/ pc = "closed"
@@ -238,9 +245,30 @@ Open ==
     /\ idx' = EmptyIx
     /\ bookCands' = {disk}
     /\ trusted' = {}
-    /\ UNCHANGED <<disk, log, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held>>
+    /\ UNCHANGED <<disk, log, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, replaces, foreign>>
 
-Reusable(ix) == IF Mutant = "trust_any" THEN DOMAIN ix.blobs ELSE trusted \cap DOMAIN ix.blobs
+SameForm(f, g) == f.kind = g.kind /\ f.base = g.base
+
+Reused(lg, ix, tr, f) ==
+    /\ f.key \in DOMAIN ix.blobs
+    /\ \/ Mutant = "trust_any"
+       \/ /\ f.key \in tr
+          /\ \/ ~HistoryOnly
+             \/ Mutant = "reuse_any_form"
+             \/ lg[Last(ix.blobs[f.key])].base = 0
+             \/ SameForm(lg[Last(ix.blobs[f.key])], f)
+
+Choices(k, ch, c) ==
+    {BlobFrame(k)} \cup
+    (IF HistoryOnly THEN {TextFrame(k, c[e], c[e]) : e \in {e \in ch : disk[e] = k /\ c[e] # 0}} ELSE {})
+
+Picks(keys, ch, c) ==
+    {p \in [keys -> UNION {Choices(k, ch, c) : k \in keys}] : \A k \in keys : p[k] \in Choices(k, ch, c)}
+
+SaveFrames(ix, tr, rec, ch, c, pick) ==
+    LET keys == {disk[e] : e \in ch} \ {0}
+        write == {k \in keys : ~Reused(log, ix, tr, pick[k])}
+    IN (IF Mutant = "skip_blobs" THEN <<>> ELSE FrameSeq(write, pick)) \o <<RecFrame(rec)>>
 
 Written(lg, from) == {lg[i].key : i \in {i \in (from + 1)..Len(lg) : lg[i].kind \in {"blob", "text"}}}
 
@@ -253,27 +281,29 @@ Stage(c) ==
            ch == {e \in Entries : c[e] # disk[e]}
            rec == [kind |-> "save", before |-> disk, after |-> c,
                    changes |-> [e \in ch |-> disk[e]], carried |-> NoChanges, id |-> nextId]
-           keys == {disk[e] : e \in ch} \ ({0} \cup Reusable(ix))
-           fr == (IF Mutant = "skip_blobs" THEN <<>> ELSE BlobSeq(keys)) \o <<RecFrame(rec)>>
-       IN /\ idx' = ix
-          /\ \/ /\ log' = Kept(ix) \o fr
-                /\ pc' = "staged"
-                /\ target' = c
-                /\ cur' = nextId
-                /\ UNCHANGED crashes
-             \/ /\ crashes < MaxCrashes
-                /\ \E k \in 0..(Len(fr) - 1) : log' = Kept(ix) \o SubSeq(fr, 1, k) \o <<Partial>>
-                /\ pc' = "closed"
-                /\ crashes' = crashes + 1
-                /\ UNCHANGED <<target, cur>>
+       IN \E pick \in Picks({disk[e] : e \in ch} \ {0}, ch, c) :
+          LET fr == SaveFrames(ix, trusted, rec, ch, c, pick)
+          IN /\ idx' = ix
+             /\ \/ /\ log' = Kept(ix) \o fr
+                   /\ pc' = "staged"
+                   /\ target' = c
+                   /\ cur' = nextId
+                   /\ UNCHANGED crashes
+                \/ /\ crashes < MaxCrashes
+                   /\ \E k \in 0..(Len(fr) - 1) : log' = Kept(ix) \o SubSeq(fr, 1, k) \o <<Partial>>
+                   /\ pc' = "closed"
+                   /\ crashes' = crashes + 1
+                   /\ UNCHANGED <<target, cur>>
     /\ nextId' = nextId + 1
     /\ appends' = appends + 1
-    /\ UNCHANGED <<disk, bookCands, view, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<disk, bookCands, view, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+
+Refused == HistoryOnly /\ Mutant # "warn_in_history_only"
 
 SyncHistory ==
     /\ pc = "staged"
-    /\ pc' = "synced"
     /\ \/ /\ log' = SyncedAll(log)
+          /\ pc' = "synced"
           /\ pending' = (pending /\ Mutant = "no_dir_sync")
           /\ trusted' = trusted \cup Written(log, idx.end)
           /\ UNCHANGED <<fails, warned, clean, crashes>>
@@ -282,10 +312,14 @@ SyncHistory ==
                 /\ S # {}
                 /\ log' = AfterFail(log, idx.end, S)
           /\ fails' = fails + 1
-          /\ warned' = warned \cup {cur}
-          /\ clean' = FALSE
+          /\ IF Refused
+             THEN /\ pc' = "idle"
+                  /\ UNCHANGED <<warned, clean>>
+             ELSE /\ pc' = "synced"
+                  /\ warned' = warned \cup {cur}
+                  /\ clean' = FALSE
           /\ UNCHANGED <<pending, crashes, trusted>>
-    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, vouched, oldLog, prunes, pruned, untrusted, held>>
+    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, vouched, oldLog, prunes, pruned, untrusted, held, replaces, foreign>>
 
 KilledBeforeCut ==
     /\ pc = "staged"
@@ -298,7 +332,7 @@ KilledBeforeCut ==
     /\ crashes' = crashes + 1
     /\ clean' = FALSE
     /\ pc' = "closed"
-    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 Rename ==
     /\ pc = "synced"
@@ -308,7 +342,7 @@ Rename ==
             /\ pc' = "renamed"
        ELSE /\ pc' = "idle"
             /\ UNCHANGED <<disk, bookCands>>
-    /\ UNCHANGED <<log, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<log, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 Finish ==
     /\ pc = "renamed"
@@ -316,7 +350,7 @@ Finish ==
     /\ view' = target
     /\ pc' = "idle"
     /\ vouched' = IF cur \in warned THEN vouched ELSE vouched \cup {[id |-> cur, before |-> view]}
-    /\ UNCHANGED <<disk, log, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<disk, log, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 Snapshot ==
     /\ pc = "idle"
@@ -340,14 +374,14 @@ Snapshot ==
                 /\ UNCHANGED <<vouched, pending>>
     /\ nextId' = nextId + 1
     /\ appends' = appends + 1
-    /\ UNCHANGED <<disk, bookCands, pc, view, target, cur, crashes, cuts, externals, oldLog, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<disk, bookCands, pc, view, target, cur, crashes, cuts, externals, oldLog, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 Crash ==
     /\ pc \in {"idle", "staged", "synced", "renamed"}
     /\ crashes < MaxCrashes
     /\ pc' = "closed"
     /\ crashes' = crashes + 1
-    /\ UNCHANGED <<disk, bookCands, log, view, idx, target, cur, nextId, appends, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<disk, bookCands, log, view, idx, target, cur, nextId, appends, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 Settle(f) ==
     CASE f.st # "ok" -> {[f EXCEPT !.dur = "ok"]}
@@ -356,12 +390,12 @@ Settle(f) ==
             {[f EXCEPT !.st = s, !.dur = "ok"] : s \in (IF TornUnsynced THEN {"ok", "body", "gone"} ELSE {"ok"})}
       [] OTHER -> {f}
 
-RECURSIVE Choices(_)
-Choices(s) == IF s = <<>> THEN {<<>>} ELSE {Append(t, f) : t \in Choices(Front(s)), f \in Settle(Last(s))}
+RECURSIVE Outcomes(_)
+Outcomes(s) == IF s = <<>> THEN {<<>>} ELSE {Append(t, f) : t \in Outcomes(Front(s)), f \in Settle(Last(s))}
 
 FirstUnsynced(lg) == IF Unsynced(lg) = {} THEN Len(lg) + 1 ELSE CHOOSE i \in Unsynced(lg) : \A j \in Unsynced(lg) : i <= j
 
-AfterCut(lg) == UNION {Choices(SubSeq(lg, 1, k)) : k \in (FirstUnsynced(lg) - 1)..Len(lg)}
+AfterCut(lg) == UNION {Outcomes(SubSeq(lg, 1, k)) : k \in (FirstUnsynced(lg) - 1)..Len(lg)}
 
 PowerCut ==
     /\ cuts < MaxPowerCuts
@@ -372,14 +406,14 @@ PowerCut ==
     /\ pc' = "closed"
     /\ cuts' = cuts + 1
     /\ pending' = FALSE
-    /\ UNCHANGED <<view, idx, target, cur, nextId, appends, crashes, externals, fails, warned, vouched, clean, oldLog, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<view, idx, target, cur, nextId, appends, crashes, externals, fails, warned, vouched, clean, oldLog, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 Evict ==
     /\ \E i \in 1..Len(log), s \in {"body", "gone"} :
           /\ log[i].dur = "lost"
           /\ log[i].st = "ok"
           /\ log' = [log EXCEPT ![i].st = s]
-    /\ UNCHANGED <<disk, bookCands, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ UNCHANGED <<disk, bookCands, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
 
 OutsideWrite ==
     /\ externals < MaxExternal
@@ -388,7 +422,49 @@ OutsideWrite ==
           /\ bookCands' = {d}
     /\ externals' = externals + 1
     /\ clean' = FALSE
-    /\ UNCHANGED <<log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, fails, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted>>
+    /\ foreign' = (foreign \/ HistoryOnly)
+    /\ UNCHANGED <<log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, fails, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces>>
+
+Replace(d) ==
+    /\ replaces < MaxReplaces
+    /\ appends < MaxAppends
+    /\ d # disk
+    /\ \/ pc = "closed"
+       \/ pc = "idle" /\ view = disk
+    /\ LET ix == IF pc = "idle" THEN Refresh(log, idx) ELSE Refresh(log, EmptyIx)
+           tr == IF pc = "idle" THEN trusted ELSE {}
+           ch == {e \in Entries : d[e] # disk[e]}
+           rec == [kind |-> "save", before |-> disk, after |-> d,
+                   changes |-> [e \in ch |-> disk[e]], carried |-> NoChanges, id |-> nextId]
+       IN \E pick \in Picks({disk[e] : e \in ch} \ {0}, ch, d) :
+          LET fr == IF Mutant = "swap_unrecorded" THEN <<>> ELSE SaveFrames(ix, tr, rec, ch, d, pick)
+              written == Kept(ix) \o fr
+          IN \/ /\ log' = SyncedAll(written)
+                /\ pending' = (pending /\ Mutant = "no_dir_sync")
+                /\ \/ /\ disk' = d
+                      /\ bookCands' = {disk, d}
+                      /\ vouched' = vouched \cup {[id |-> nextId, before |-> disk]}
+                      /\ UNCHANGED crashes
+                   \/ /\ crashes < MaxCrashes
+                      /\ crashes' = crashes + 1
+                      /\ UNCHANGED <<disk, bookCands, vouched>>
+                /\ UNCHANGED fails
+             \/ /\ fails < MaxFlushFails
+                /\ \E S \in SUBSET Unsynced(written) :
+                      /\ S # {}
+                      /\ log' = AfterFail(written, ix.end, S)
+                /\ fails' = fails + 1
+                /\ UNCHANGED <<disk, bookCands, vouched, pending, crashes>>
+             \/ /\ crashes < MaxCrashes
+                /\ \E k \in 0..(Len(fr) - 1) : log' = Kept(ix) \o SubSeq(fr, 1, k) \o <<Partial>>
+                /\ crashes' = crashes + 1
+                /\ UNCHANGED <<disk, bookCands, vouched, pending, fails>>
+    /\ pc' = "closed"
+    /\ idx' = EmptyIx
+    /\ nextId' = nextId + 1
+    /\ appends' = appends + 1
+    /\ replaces' = replaces + 1
+    /\ UNCHANGED <<view, target, cur, cuts, externals, warned, clean, oldLog, prunes, pruned, untrusted, held, trusted, foreign>>
 
 
 Verified == Mutant \notin {"fold_gaps", "fold_last", "drop_named", "drop_newest", "prune_skip_blobs", "prune_no_sync",
@@ -434,8 +510,10 @@ LinkEntry(rec, e, st) ==
     IF e \notin DOMAIN All(rec) THEN st
     ELSE LET k == All(rec)[e]
          IN [newer |-> [st.newer EXCEPT ![e] = k],
+             seen |-> st.seen \cup {e},
              links |-> IF k = 0 \/ Linked(st.links, k) THEN st.links
-                       ELSE Append(st.links, [key |-> k, entry |-> e, base |-> st.newer[e]])]
+                       ELSE Append(st.links, [key |-> k, entry |-> e, base |-> st.newer[e],
+                                              live |-> e \notin st.seen /\ st.newer[e] # 0])]
 
 RECURSIVE LinkFrom(_, _, _)
 LinkFrom(recs, i, st) ==
@@ -443,9 +521,10 @@ LinkFrom(recs, i, st) ==
     ELSE LinkFrom(recs, i - 1, LinkEntry(recs[i], "b", LinkEntry(recs[i], "a", st)))
 
 Links(recs) ==
-    LET links == LinkFrom(recs, Len(recs), [newer |-> [e \in Entries |-> 0], links |-> <<>>]).links
+    LET tip == [e \in Entries |-> IF HistoryOnly THEN disk[e] ELSE 0]
+        links == LinkFrom(recs, Len(recs), [newer |-> tip, seen |-> {}, links |-> <<>>]).links
     IN [i \in 1..Len(links) |->
-           [links[i] EXCEPT !.base = IF Linked(SubSeq(links, 1, i - 1), @) THEN @ ELSE 0]]
+           [links[i] EXCEPT !.base = IF links[i].live \/ Linked(SubSeq(links, 1, i - 1), @) THEN @ ELSE 0]]
 
 Recompute(f, b, k, D) ==
     /\ f.base # b
@@ -458,7 +537,7 @@ RECURSIVE CompactFrom(_, _, _, _, _)
 CompactFrom(links, i, ix, D, st) ==
     IF i > Len(links) THEN st
     ELSE LET k == links[i].key
-             b == IF links[i].base \in st.placed THEN links[i].base ELSE 0
+             b == IF links[i].live \/ links[i].base \in st.placed THEN links[i].base ELSE 0
              next == IF k \notin DOMAIN ix.blobs THEN st
                      ELSE IF ~Readable(log, ix, k)
                      THEN IF log[Pick(log, ix, k)].kind = "text" THEN [st EXCEPT !.lost = @ \cup {k}] ELSE st
@@ -529,7 +608,7 @@ Prune(c) ==
                /\ trusted' = trusted \cup Written(new, 0)
     /\ bookCands' = IF Mutant = "closed_no_sync" THEN bookCands ELSE {disk}
     /\ prunes' = prunes + 1
-    /\ UNCHANGED <<disk, pc, view, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, held>>
+    /\ UNCHANGED <<disk, pc, view, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, held, replaces, foreign>>
 
 Hold ==
     /\ Cardinality(held) < MaxHolds
@@ -537,7 +616,7 @@ Hold ==
     /\ view = disk
     /\ LET pts == Shown(Refresh(log, idx))
        IN \E j \in 1..Len(pts) : held' = held \cup {[id |-> pts[j].rec.id, handle |-> Handle(pts, j)]}
-    /\ UNCHANGED <<disk, bookCands, log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, trusted>>
+    /\ UNCHANGED <<disk, bookCands, log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, trusted, replaces, foreign>>
 
 Next ==
     \/ Open
@@ -552,6 +631,7 @@ Next ==
     \/ PowerCut
     \/ Evict
     \/ OutsideWrite
+    \/ \E d \in Contents : Replace(d)
     \/ \E c \in 1..(MaxAppends + 1) : Prune(c)
 
 Spec == Init /\ [][Next]_vars

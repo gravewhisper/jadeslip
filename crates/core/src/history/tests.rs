@@ -1,4 +1,5 @@
 use super::*;
+use crate::Original;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
@@ -86,7 +87,10 @@ fn a_version_kept_twice_is_written_once_and_reads_back_byte_exact() {
     let records = fresh.records().unwrap().to_vec();
     assert_eq!(records.len(), 2);
     assert_eq!(records[1], record("b.xhtml", Some(&old), 2, 3));
-    assert_eq!(fresh.blob(&BlobKey::of(&old)).unwrap(), old);
+    assert_eq!(
+        fresh.blob(&BlobKey::of(&old), Lookup::default()).unwrap(),
+        old
+    );
 }
 
 #[test]
@@ -147,7 +151,7 @@ fn a_changed_record_or_version_is_not_trusted() {
     fs::write(scratch.log(), &damaged_blob).unwrap();
     let mut fresh = reopened(&scratch);
     assert_eq!(fresh.records().unwrap().len(), 2);
-    assert!(fresh.blob(&BlobKey::of(&one)).is_err());
+    assert!(fresh.blob(&BlobKey::of(&one), Lookup::default()).is_err());
 }
 
 #[test]
@@ -238,7 +242,12 @@ fn carried_versions_count_after_the_points_own_changes_and_survive_a_reopen() {
         at.version(&EntryName::parse("c.xhtml").unwrap()),
         Version::Then(None)
     );
-    assert_eq!(fresh.blob(&BlobKey::of(&folded)).unwrap(), folded);
+    assert_eq!(
+        fresh
+            .blob(&BlobKey::of(&folded), Lookup::default())
+            .unwrap(),
+        folded
+    );
 }
 
 #[test]
@@ -274,8 +283,11 @@ fn a_log_replaced_under_an_open_history_is_read_afresh() {
     fs::copy(other.log(), &replacement).unwrap();
     fs::rename(&replacement, scratch.log()).unwrap();
 
-    assert_eq!(open.blob(&BlobKey::of(&big)).unwrap(), big);
-    assert!(open.blob(&BlobKey::of(&small)).is_err());
+    assert_eq!(
+        open.blob(&BlobKey::of(&big), Lookup::default()).unwrap(),
+        big
+    );
+    assert!(open.blob(&BlobKey::of(&small), Lookup::default()).is_err());
     let records = open.records().unwrap().to_vec();
     assert_eq!(
         records,
@@ -288,7 +300,10 @@ fn a_log_replaced_under_an_open_history_is_read_afresh() {
         .unwrap();
     let mut fresh = reopened(&scratch);
     assert_eq!(fresh.records().unwrap().len(), 3);
-    assert_eq!(fresh.blob(&BlobKey::of(&big)).unwrap(), big);
+    assert_eq!(
+        fresh.blob(&BlobKey::of(&big), Lookup::default()).unwrap(),
+        big
+    );
 }
 
 fn entry(name: &str) -> EntryName {
@@ -367,7 +382,9 @@ fn a_cutoff_drops_only_older_automatic_points_and_folds_them_into_the_kept_one_b
     let before = landed(&records, file(5)).state_at(RecordIx(2)).unwrap();
     let size = fs::metadata(scratch.log()).unwrap().len();
 
-    let pruned = history.prune(file(5), 45, false).unwrap();
+    let pruned = history
+        .prune(file(5), 45, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(pruned.points, 3);
     assert_eq!(pruned.bytes_before, size);
     assert_eq!(
@@ -392,9 +409,12 @@ fn a_cutoff_drops_only_older_automatic_points_and_folds_them_into_the_kept_one_b
         landed(&kept, file(5)).state_at(RecordIx(0)).unwrap(),
         before
     );
-    assert_eq!(fresh.blob(&BlobKey::of(&v2)).unwrap(), v2);
-    assert!(fresh.blob(&BlobKey::of(&v0)).is_err());
-    assert!(fresh.blob(&BlobKey::of(&v1)).is_err());
+    assert_eq!(
+        fresh.blob(&BlobKey::of(&v2), Lookup::default()).unwrap(),
+        v2
+    );
+    assert!(fresh.blob(&BlobKey::of(&v0), Lookup::default()).is_err());
+    assert!(fresh.blob(&BlobKey::of(&v1), Lookup::default()).is_err());
 }
 
 #[test]
@@ -416,7 +436,9 @@ fn nothing_older_than_the_cutoff_leaves_the_log_file_alone() {
     );
     let bytes = fs::read(scratch.log()).unwrap();
     let modified = fs::metadata(scratch.log()).unwrap().modified().unwrap();
-    let pruned = history.prune(file(3), 100, false).unwrap();
+    let pruned = history
+        .prune(file(3), 100, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(
         pruned,
         Pruned {
@@ -432,7 +454,7 @@ fn nothing_older_than_the_cutoff_leaves_the_log_file_alone() {
     );
     assert_eq!(
         reopened(&Scratch::new("prune-empty"))
-            .prune(file(1), 0, false)
+            .prune(file(1), 0, false, None, Original::Copy)
             .unwrap(),
         Pruned::default()
     );
@@ -455,7 +477,9 @@ fn the_newest_point_is_kept_even_when_it_is_older_than_the_cutoff() {
             ),
         ],
     );
-    let pruned = history.prune(file(3), u64::MAX, false).unwrap();
+    let pruned = history
+        .prune(file(3), u64::MAX, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(pruned.points, 1);
     let kept = reopened(&scratch).records().unwrap().to_vec();
     assert_eq!(
@@ -491,7 +515,9 @@ fn a_gap_after_a_kept_point_survives_and_only_saves_before_it_are_folded() {
     );
     let before = landed(&records, file(9)).state_at(RecordIx(0)).unwrap();
     assert!(!before.complete);
-    history.prune(file(9), 35, false).unwrap();
+    history
+        .prune(file(9), 35, false, None, Original::Copy)
+        .unwrap();
     let kept = reopened(&scratch).records().unwrap().to_vec();
     assert_eq!(kept.len(), 2);
     assert_eq!(kept[0].file_after, file(2), "the fold stops at the gap");
@@ -542,7 +568,9 @@ fn restores_point_at_their_kept_target_and_a_dropped_target_is_no_longer_listed(
             .map(|record| (vec![one.clone()], record.clone()))
             .collect::<Vec<_>>(),
     );
-    history.prune(file(6), 35, false).unwrap();
+    history
+        .prune(file(6), 35, false, None, Original::Copy)
+        .unwrap();
     let kinds: Vec<RecordKind> = reopened(&scratch)
         .records()
         .unwrap()
@@ -587,7 +615,9 @@ fn saves_that_never_landed_are_dropped_and_not_counted_as_points() {
             ),
         ],
     );
-    let pruned = history.prune(file(3), 0, false).unwrap();
+    let pruned = history
+        .prune(file(3), 0, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(pruned.points, 0);
     let kept = reopened(&scratch).records().unwrap().to_vec();
     let ats: Vec<u64> = kept.iter().map(|record| record.at).collect();
@@ -615,10 +645,14 @@ fn a_dry_run_reports_the_same_numbers_and_writes_nothing() {
     ];
     let mut history = written(&scratch, &records);
     let bytes = fs::read(scratch.log()).unwrap();
-    let dry = history.prune(file(4), 25, true).unwrap();
+    let dry = history
+        .prune(file(4), 25, true, None, Original::Copy)
+        .unwrap();
     assert_eq!(fs::read(scratch.log()).unwrap(), bytes);
     assert!(!temp_of(&scratch).exists());
-    let real = history.prune(file(4), 25, false).unwrap();
+    let real = history
+        .prune(file(4), 25, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(dry, real);
     assert_eq!(real.points, 2);
 }
@@ -641,14 +675,22 @@ fn a_temp_left_by_a_crash_is_never_read_and_the_next_prune_replaces_it() {
     let bytes = fs::read(scratch.log()).unwrap();
     fs::write(temp_of(&scratch), &bytes[..bytes.len() / 2]).unwrap();
     assert_eq!(reopened(&scratch).records().unwrap().len(), 2);
-    assert_eq!(history.prune(file(3), 0, false).unwrap().points, 0);
+    assert_eq!(
+        history
+            .prune(file(3), 0, false, None, Original::Copy)
+            .unwrap()
+            .points,
+        0
+    );
     assert!(
         !temp_of(&scratch).exists(),
         "a prune with nothing to drop still clears it"
     );
 
     fs::write(temp_of(&scratch), b"JSH1 garbage").unwrap();
-    history.prune(file(3), 15, false).unwrap();
+    history
+        .prune(file(3), 15, false, None, Original::Copy)
+        .unwrap();
     assert!(!temp_of(&scratch).exists());
     let kept = reopened(&scratch).records().unwrap().to_vec();
     assert_eq!(kept, [records[1].1.clone()]);
@@ -675,7 +717,7 @@ fn a_failure_at_any_prune_step_leaves_the_old_or_the_new_log_and_the_next_prune_
     ];
     let reference = Scratch::new("prune-kill-reference");
     written(&reference, &records)
-        .prune(file(4), 30, false)
+        .prune(file(4), 30, false, None, Original::Copy)
         .unwrap();
     let new_log = fs::read(reference.log()).unwrap();
     let new_state = landed(reopened(&reference).records().unwrap(), file(4))
@@ -700,7 +742,7 @@ fn a_failure_at_any_prune_step_leaves_the_old_or_the_new_log_and_the_next_prune_
             }
             Ok(())
         });
-        let result = history.prune(file(4), 30, false);
+        let result = history.prune(file(4), 30, false, None, Original::Copy);
         install(|_| Ok(()));
         let on_disk = fs::read(scratch.log()).unwrap();
         let renamed = matches!(step, Step::PruneRenamed | Step::PruneDirSynced);
@@ -724,10 +766,12 @@ fn a_failure_at_any_prune_step_leaves_the_old_or_the_new_log_and_the_next_prune_
             assert_eq!(state, new_state, "{step:?}");
         }
         for key in state.known.values().flatten() {
-            assert!(fresh.blob(key).is_ok(), "{step:?}");
+            assert!(fresh.blob(key, Lookup::default()).is_ok(), "{step:?}");
         }
 
-        let again = history.prune(file(4), 30, false).unwrap();
+        let again = history
+            .prune(file(4), 30, false, None, Original::Copy)
+            .unwrap();
         assert_eq!(again.points, if renamed { 0 } else { 2 }, "{step:?}");
         assert_eq!(fs::read(scratch.log()).unwrap(), new_log, "{step:?}");
         history
@@ -803,7 +847,7 @@ fn readable_versions(history: &mut History, texts: &[String], versions: &[Packed
         .iter()
         .zip(versions)
         .map(
-            |(text, version)| match history.text(&BlobKey::of(version)) {
+            |(text, version)| match history.text(&BlobKey::of(version), Lookup::default()) {
                 Ok(back) => {
                     assert_eq!(back, text.as_bytes(), "a version read back as other text");
                     true
@@ -886,7 +930,9 @@ fn forty_five_versions_read_back_byte_exact_after_compaction_in_far_less_room() 
     let texts = edited(45, 20_000);
     let (mut history, versions) = saved_versions(&scratch, &texts);
     let records = history.records().unwrap().to_vec();
-    let pruned = history.prune(file(45), 0, false).unwrap();
+    let pruned = history
+        .prune(file(45), 0, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(pruned.points, 0);
     assert_eq!(
         pruned.bytes_after,
@@ -898,7 +944,9 @@ fn forty_five_versions_read_back_byte_exact_after_compaction_in_far_less_room() 
     assert_eq!(fresh.records().unwrap(), records);
     assert_eq!(readable_versions(&mut fresh, &texts, &versions), [true; 45]);
     for (text, version) in texts.iter().zip(&versions) {
-        let packed = fresh.blob(&BlobKey::of(version)).unwrap();
+        let packed = fresh
+            .blob(&BlobKey::of(version), Lookup::default())
+            .unwrap();
         assert_eq!(
             (packed.crc32, packed.inflated),
             (version.crc32, version.inflated)
@@ -912,9 +960,13 @@ fn a_second_cleanup_leaves_a_compacted_log_byte_identical_even_after_a_new_save(
     let scratch = Scratch::new("compact-twice");
     let texts = edited(46, 20_000);
     let (mut history, versions) = saved_versions(&scratch, &texts[..45]);
-    history.prune(file(45), 0, false).unwrap();
+    history
+        .prune(file(45), 0, false, None, Original::Copy)
+        .unwrap();
     let once = fs::read(scratch.log()).unwrap();
-    let again = history.prune(file(45), 0, false).unwrap();
+    let again = history
+        .prune(file(45), 0, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(
         again,
         Pruned {
@@ -933,11 +985,16 @@ fn a_second_cleanup_leaves_a_compacted_log_byte_identical_even_after_a_new_save(
         )
         .unwrap();
     let grown = fs::metadata(scratch.log()).unwrap().len();
-    let compacted = history.prune(file(46), 0, false).unwrap();
+    let compacted = history
+        .prune(file(46), 0, false, None, Original::Copy)
+        .unwrap();
     assert!(compacted.bytes_after < grown, "{compacted:?}");
     let settled = fs::read(scratch.log()).unwrap();
     assert_eq!(
-        history.prune(file(46), 0, false).unwrap().bytes_after,
+        history
+            .prune(file(46), 0, false, None, Original::Copy)
+            .unwrap()
+            .bytes_after,
         settled.len() as u64
     );
     assert_eq!(fs::read(scratch.log()).unwrap(), settled);
@@ -954,7 +1011,9 @@ fn saving_an_old_text_again_after_compaction_stores_no_new_copy() {
     let scratch = Scratch::new("compact-dedupe");
     let texts = edited(30, 20_000);
     let (mut history, versions) = saved_versions(&scratch, &texts);
-    history.prune(file(30), 0, false).unwrap();
+    history
+        .prune(file(30), 0, false, None, Original::Copy)
+        .unwrap();
     let before = fs::metadata(scratch.log()).unwrap().len();
     let again = point(
         RecordKind::Save,
@@ -972,7 +1031,9 @@ fn saving_an_old_text_again_after_compaction_stores_no_new_copy() {
     );
     let mut fresh = reopened(&scratch);
     assert_eq!(
-        fresh.text(&BlobKey::of(&versions[10])).unwrap(),
+        fresh
+            .text(&BlobKey::of(&versions[10]), Lookup::default())
+            .unwrap(),
         texts[10].as_bytes()
     );
     let meta = fresh.blob_meta(&BlobKey::of(&versions[10])).unwrap();
@@ -1004,8 +1065,12 @@ fn a_version_whose_base_was_cleaned_away_is_rebuilt_against_the_next_kept_one() 
         (vec![version.clone()], record)
     }));
     let mut history = written(&scratch, &records);
-    history.prune(file(45), 0, false).unwrap();
-    let pruned = history.prune(file(45), 300, false).unwrap();
+    history
+        .prune(file(45), 0, false, None, Original::Copy)
+        .unwrap();
+    let pruned = history
+        .prune(file(45), 300, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(pruned.points, 29);
 
     let mut fresh = reopened(&scratch);
@@ -1025,7 +1090,9 @@ fn a_damaged_base_makes_the_versions_built_on_it_damaged_never_wrong() {
     for fix_frame in [false, true] {
         let scratch = Scratch::new("compact-damaged-base");
         let (mut history, versions) = saved_versions(&scratch, &texts);
-        history.prune(file(45), 0, false).unwrap();
+        history
+            .prune(file(45), 0, false, None, Original::Copy)
+            .unwrap();
         let meta = reopened(&scratch).refresh().unwrap().blobs[&BlobKey::of(&versions[43])][0];
         assert_eq!(meta.form, Form::Text(Some(BlobKey::of(&versions[44]))));
         let mut bytes = fs::read(scratch.log()).unwrap();
@@ -1038,7 +1105,9 @@ fn a_damaged_base_makes_the_versions_built_on_it_damaged_never_wrong() {
         let expected: Vec<bool> = (0..45).map(|ix| ix < 25 || ix == 44).collect();
         assert_eq!(readable, expected, "fix_frame {fix_frame}");
 
-        let pruned = reopened(&scratch).prune(file(45), 15, false).unwrap();
+        let pruned = reopened(&scratch)
+            .prune(file(45), 15, false, None, Original::Copy)
+            .unwrap();
         assert_eq!(pruned.points, 1);
         let readable = readable_versions(&mut reopened(&scratch), &texts, &versions);
         let expected: Vec<bool> = (0..45)
@@ -1053,7 +1122,9 @@ fn damage_to_the_newest_version_reaches_at_most_twenty_versions_back() {
     let scratch = Scratch::new("compact-chain");
     let texts = edited(45, 20_000);
     let (mut history, versions) = saved_versions(&scratch, &texts);
-    history.prune(file(45), 0, false).unwrap();
+    history
+        .prune(file(45), 0, false, None, Original::Copy)
+        .unwrap();
     let at = reopened(&scratch).refresh().unwrap().blobs[&BlobKey::of(&versions[44])][0].at;
     let mut bytes = fs::read(scratch.log()).unwrap();
     bytes[at as usize + 60] ^= 0x10;
@@ -1070,10 +1141,14 @@ fn a_chapter_that_flips_between_two_texts_compacts_without_a_loop() {
     let flips: Vec<String> = (0..12).map(|ix| texts[ix % 2].clone()).collect();
     let (mut history, versions) = saved_versions(&scratch, &flips);
     let before = fs::metadata(scratch.log()).unwrap().len();
-    let pruned = history.prune(file(12), 0, false).unwrap();
+    let pruned = history
+        .prune(file(12), 0, false, None, Original::Copy)
+        .unwrap();
     assert!(pruned.bytes_after < before, "{pruned:?}");
     let once = fs::read(scratch.log()).unwrap();
-    history.prune(file(12), 0, false).unwrap();
+    history
+        .prune(file(12), 0, false, None, Original::Copy)
+        .unwrap();
     assert_eq!(fs::read(scratch.log()).unwrap(), once);
     assert_eq!(
         readable_versions(&mut reopened(&scratch), &flips, &versions),
@@ -1112,7 +1187,13 @@ fn versions_that_name_each_other_as_base_read_as_damaged_and_cleanup_still_works
         readable_versions(&mut history, &texts, &versions),
         [false, false]
     );
-    assert_eq!(history.prune(file(2), 15, false).unwrap().points, 1);
+    assert_eq!(
+        history
+            .prune(file(2), 15, false, None, Original::Copy)
+            .unwrap()
+            .points,
+        1
+    );
     let mut fresh = reopened(&scratch);
     assert_eq!(fresh.records().unwrap(), &records[1..]);
     assert_eq!(
@@ -1140,7 +1221,7 @@ fn a_rewrite_that_would_not_give_back_every_version_is_refused_and_the_old_log_s
         }
         Ok(())
     });
-    let result = history.prune(file(30), 0, false);
+    let result = history.prune(file(30), 0, false, None, Original::Copy);
     install(|_| Ok(()));
     assert!(
         result
@@ -1185,7 +1266,7 @@ fn a_text_that_only_matches_the_checksum_and_length_reads_as_damaged() {
         fs::create_dir_all(scratch.log().parent().unwrap()).unwrap();
         fs::write(scratch.log(), &bytes).unwrap();
         let mut history = reopened(&scratch);
-        match history.text(&key) {
+        match history.text(&key, Lookup::default()) {
             Ok(text) => assert!(readable && text == real),
             Err(error) => {
                 assert!(!readable);
@@ -1344,7 +1425,9 @@ fn check_pruned(ops: &[Op], cutoff: u64, long: bool) {
     let scratch = Scratch::new("prune-property");
     let mut history = written(&scratch, &simulated.log);
     if simulated.log.is_empty() {
-        let pruned = history.prune(simulated.current, cutoff, false).unwrap();
+        let pruned = history
+            .prune(simulated.current, cutoff, false, None, Original::Copy)
+            .unwrap();
         assert_eq!(pruned, Pruned::default());
         return;
     }
@@ -1371,8 +1454,8 @@ fn check_pruned(ops: &[Op], cutoff: u64, long: bool) {
         .filter(|(id, record)| !expected.contains(id) && record.listed())
         .count() as u32;
 
-    let dry = history.prune(simulated.current, cutoff, true);
-    let result = history.prune(simulated.current, cutoff, false);
+    let dry = history.prune(simulated.current, cutoff, true, None, Original::Copy);
+    let result = history.prune(simulated.current, cutoff, false, None, Original::Copy);
     let pruned = match result {
         Ok(pruned) => pruned,
         Err(_) => {
@@ -1419,9 +1502,17 @@ fn check_pruned(ops: &[Op], cutoff: u64, long: bool) {
         assert_eq!(now, then, "point {old_id:?}: {ops:?}");
         for key in now.known.values().flatten() {
             if long {
-                assert_eq!(new.text(key).ok(), old.text(key).ok(), "{ops:?}");
+                assert_eq!(
+                    new.text(key, Lookup::default()).ok(),
+                    old.text(key, Lookup::default()).ok(),
+                    "{ops:?}"
+                );
             } else {
-                assert_eq!(new.blob(key).ok(), old.blob(key).ok(), "{ops:?}");
+                assert_eq!(
+                    new.blob(key, Lookup::default()).ok(),
+                    old.blob(key, Lookup::default()).ok(),
+                    "{ops:?}"
+                );
             }
         }
         let was = &old_records[old_id.0 as usize].kind;
@@ -1436,7 +1527,7 @@ fn check_pruned(ops: &[Op], cutoff: u64, long: bool) {
     }
     let once = fs::read(scratch.log()).unwrap();
     let again = reopened(&scratch)
-        .prune(simulated.current, cutoff, false)
+        .prune(simulated.current, cutoff, false, None, Original::Copy)
         .unwrap();
     assert_eq!(again.points, 0, "a second prune finds nothing: {ops:?}");
     assert_eq!(again.bytes_after, pruned.bytes_after);

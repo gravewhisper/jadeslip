@@ -912,11 +912,16 @@ fn kill_child() {
     let wanted = std::env::var("SS_KILL_STEP").unwrap();
     let wanted_hit: u32 = std::env::var("SS_KILL_HIT").unwrap().parse().unwrap();
     let sentinel = dir.join("sentinel");
-    let book = Book::open(
+    let original = match std::env::var("SS_KILL_MODE").as_deref() {
+        Ok("history") => crate::Original::FromHistory,
+        _ => crate::Original::Copy,
+    };
+    let book = Book::open_with(
         &dir.join("books/book.epub"),
         &dir.join("data"),
-        KEY,
         DEFAULT_LIMITS,
+        original,
+        |_| KEY,
     )
     .unwrap();
     let mut seen = 0;
@@ -938,6 +943,20 @@ fn kill_child() {
 }
 
 fn spawn_child(scratch: &Scratch, step: &str, hit: u32, marker: &str) -> std::process::Child {
+    spawn_child_with(scratch, step, hit, marker, "copy")
+}
+
+fn spawn_child_as(scratch: &Scratch, step: &str, marker: &str, mode: &str) -> std::process::Child {
+    spawn_child_with(scratch, step, 1, marker, mode)
+}
+
+fn spawn_child_with(
+    scratch: &Scratch,
+    step: &str,
+    hit: u32,
+    marker: &str,
+    mode: &str,
+) -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -949,6 +968,7 @@ fn spawn_child(scratch: &Scratch, step: &str, hit: u32, marker: &str) -> std::pr
         .env("SS_KILL_STEP", step)
         .env("SS_KILL_HIT", hit.to_string())
         .env("SS_KILL_MARKER", marker)
+        .env("SS_KILL_MODE", mode)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -2616,9 +2636,15 @@ fn a_failure_at_any_prune_step_leaves_a_log_whose_kept_points_all_restore() {
         let reference = scratch.0.join("reference");
         fs::create_dir_all(history_log_in(&reference).parent().unwrap()).unwrap();
         fs::write(history_log_in(&reference), &old_log).unwrap();
-        let done =
-            crate::storage::prune_closed(&reference, KEY, &scratch.book_path(), cutoff, false)
-                .unwrap();
+        let done = crate::storage::prune_closed(
+            &reference,
+            KEY,
+            &scratch.book_path(),
+            cutoff,
+            false,
+            crate::Original::Copy,
+        )
+        .unwrap();
         assert!(matches!(done, crate::storage::Pruning::Done(pruned) if pruned.points == 2));
         let new_log = fs::read(history_log_in(&reference)).unwrap();
 
@@ -2669,6 +2695,7 @@ fn a_book_open_elsewhere_reads_the_pruned_log_and_keeps_saving() {
         &scratch.book_path(),
         later_than_now(),
         false,
+        crate::Original::Copy,
     )
     .unwrap();
     assert!(matches!(elsewhere, crate::storage::Pruning::Done(pruned) if pruned.points == 2));
@@ -2701,7 +2728,15 @@ fn a_closed_book_is_skipped_while_a_save_holds_it_or_its_file_is_gone() {
         .unwrap();
     held.lock().unwrap();
     let prune = |path: &Path| {
-        crate::storage::prune_closed(&scratch.data(), KEY, path, later_than_now(), false).unwrap()
+        crate::storage::prune_closed(
+            &scratch.data(),
+            KEY,
+            path,
+            later_than_now(),
+            false,
+            crate::Original::Copy,
+        )
+        .unwrap()
     };
     assert_eq!(
         prune(&scratch.book_path()),
@@ -2725,7 +2760,8 @@ fn a_closed_book_is_skipped_while_a_save_holds_it_or_its_file_is_gone() {
             KEY,
             &scratch.book_path(),
             0,
-            false
+            false,
+            crate::Original::Copy
         )
         .unwrap(),
         crate::storage::Pruning::Done(crate::Pruned::default())
@@ -2973,8 +3009,15 @@ fn lose_a_save(book: &Book) {
 }
 
 fn clean_up_elsewhere(scratch: &Scratch, cutoff_ms: u64) -> Pruned {
-    match crate::storage::prune_closed(&scratch.data(), KEY, &scratch.book_path(), cutoff_ms, false)
-        .unwrap()
+    match crate::storage::prune_closed(
+        &scratch.data(),
+        KEY,
+        &scratch.book_path(),
+        cutoff_ms,
+        false,
+        crate::Original::Copy,
+    )
+    .unwrap()
     {
         crate::storage::Pruning::Done(pruned) => pruned,
         crate::storage::Pruning::Skipped => panic!("the cleanup was skipped"),
@@ -3076,3 +3119,5 @@ fn a_symlink_at_a_backup_temp_name_does_not_redirect_the_write_outside() {
     edit_first_chapter(&book, "QQQTWO");
     assert_eq!(fs::read_to_string(&outside).unwrap(), "precious");
 }
+
+mod from_history;

@@ -28,6 +28,7 @@ impl Scratch {
     fn library(&self) -> Arc<Library> {
         Library::open(LibraryConfig {
             data_dir: self.data(),
+            original: crate::Original::Copy,
         })
         .unwrap()
     }
@@ -735,6 +736,7 @@ fn a_blocked_data_folder_still_opens_the_book() {
     fs::write(&blocked, b"a file where the folder should be").unwrap();
     let library = Library::open(LibraryConfig {
         data_dir: blocked.clone(),
+        original: crate::Original::Copy,
     })
     .unwrap();
     let book = library.open_book(&path).unwrap();
@@ -1712,7 +1714,11 @@ fn a_data_folder_reached_through_a_symlink_counts_its_books_and_their_copies() {
     let link = scratch.0.join("linked-data");
     std::os::unix::fs::symlink(scratch.data(), &link).unwrap();
     let path = scratch.copy(SOURCE, "book.epub");
-    let library = Library::open(LibraryConfig { data_dir: link }).unwrap();
+    let library = Library::open(LibraryConfig {
+        data_dir: link,
+        original: crate::Original::Copy,
+    })
+    .unwrap();
     let key = library.add_to_shelf(&path).unwrap().key;
     let direct = crate::storage::usage(&scratch.data()).total;
     assert!(direct > 0);
@@ -1748,6 +1754,7 @@ fn migration_child() {
     });
     Library::open(LibraryConfig {
         data_dir: PathBuf::from(data),
+        original: crate::Original::Copy,
     })
     .unwrap()
     .migrate(|_| {});

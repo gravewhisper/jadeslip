@@ -1,7 +1,8 @@
-use crate::backup::{BookData, hash_of};
+use crate::backup::{BookData, Original, hash_of};
 use crate::commit::seam::sync_dir;
-use crate::history::{History, Pruned, RecordKind};
-use crate::{BookKey, Error, parse_key};
+use crate::history::{History, Pruned, RecordKind, Tip, landed};
+use crate::zip::ZipIndex;
+use crate::{Book, BookKey, DEFAULT_LIMITS, Error, parse_key};
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -118,6 +119,7 @@ pub fn prune_closed(
     book: &Path,
     cutoff_ms: u64,
     dry_run: bool,
+    original: Original,
 ) -> Result<Pruning, Error> {
     let data = BookData::new(data_dir, key);
     if !data.root().join(HISTORY_DIR).exists() {
@@ -131,12 +133,36 @@ pub fn prune_closed(
     {
         return Ok(Pruning::Skipped);
     }
-    let Ok(current) = File::open(book).and_then(|file| hash_of(&file)) else {
+    let Ok(file) = File::open(book) else {
         return Ok(Pruning::Skipped);
     };
+    let (Ok(current), Ok(zip)) = (hash_of(&file), ZipIndex::parse(&file, &DEFAULT_LIMITS)) else {
+        return Ok(Pruning::Skipped);
+    };
+    let tip = (original == Original::FromHistory).then(|| Tip::new(&zip, &file, &DEFAULT_LIMITS));
     History::new(data.root())
-        .prune(current, cutoff_ms, dry_run)
+        .prune(current, cutoff_ms, dry_run, tip.as_ref(), original)
         .map(Pruning::Done)
+}
+
+pub fn replace_book(
+    data_dir: &Path,
+    key: BookKey,
+    book: &Path,
+    incoming: &Path,
+    original: Original,
+) -> Result<(), Error> {
+    Book::open_with(book, data_dir, DEFAULT_LIMITS, original, |_| key)?.replace_with(incoming)
+}
+
+pub fn history_fits(data_dir: &Path, key: BookKey, book: &Path) -> Result<bool, Error> {
+    let mut history = History::new(BookData::new(data_dir, key).root());
+    let records = history.records()?;
+    if records.is_empty() {
+        return Ok(true);
+    }
+    let current = hash_of(&File::open(book)?)?;
+    Ok(landed(records, current).reaches_current())
 }
 
 pub fn delete_backups(data_dir: &Path, key: BookKey) -> Result<u64, Error> {

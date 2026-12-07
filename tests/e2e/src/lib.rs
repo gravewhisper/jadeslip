@@ -593,6 +593,7 @@ pub fn data_files_besides_covers(data: &Path) -> Vec<String> {
 pub fn place_name(data: &Path, book: &Path) -> String {
     let library = jadeslip_core::Library::open(jadeslip_core::LibraryConfig {
         data_dir: data.to_owned(),
+        original: jadeslip_core::Original::Copy,
     })
     .expect("the data folder opens");
     let key = library.key_of_file(book).expect("the book has a key");

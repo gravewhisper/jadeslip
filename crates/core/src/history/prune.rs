@@ -1,7 +1,8 @@
 use super::{
-    BlobKey, Form, HEAD_LEN, History, Index, RECORD, Record, RecordIx, RecordKind, TEXT,
-    TEXT_META_LEN, frame, landed, text, text_payload,
+    BlobKey, CHAIN, Form, HEAD_LEN, History, Index, Lookup, RECORD, Record, RecordIx, RecordKind,
+    TEXT, TEXT_META_LEN, Tip, frame, landed, text, text_payload,
 };
+use crate::Original;
 use crate::commit::seam::{Step, hit, sync_dir};
 use crate::{EntryName, Error, FileHash};
 use std::borrow::Cow;
@@ -11,7 +12,6 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 const PRUNE_TEMP: &str = "log.new";
-const CHAIN: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Pruned {
@@ -28,9 +28,16 @@ struct Plan {
     lost: HashSet<BlobKey>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Base {
+    Whole,
+    Stored(BlobKey),
+    Live(BlobKey),
+}
+
 struct Link<'a> {
     key: BlobKey,
-    base: Option<BlobKey>,
+    base: Base,
     entry: &'a EntryName,
 }
 
@@ -38,12 +45,13 @@ struct Link<'a> {
 struct Newest<'a>(HashMap<&'a EntryName, (BlobKey, Vec<u8>)>);
 
 impl<'a> Newest<'a> {
-    fn read(&self, history: &mut History, link: &Link) -> Option<Vec<u8>> {
+    fn read(&self, history: &mut History, link: &Link, tip: Option<&Tip>) -> Option<Vec<u8>> {
         let newer = self
             .0
             .get(link.entry)
             .map(|(key, text)| (key, text.as_slice()));
-        history.text_from(&link.key, newer).ok()
+        let lookup = Lookup::at(tip, link.entry).with_newer(newer);
+        history.text(&link.key, lookup).ok()
     }
 
     fn of(&self, link: &Link, key: &BlobKey) -> Option<&[u8]> {
@@ -56,7 +64,7 @@ impl<'a> Newest<'a> {
     }
 }
 
-fn links(records: &[Record]) -> Vec<Link<'_>> {
+fn links<'r>(records: &'r [Record], live: &dyn Fn(&EntryName) -> Option<BlobKey>) -> Vec<Link<'r>> {
     let mut newer: HashMap<&EntryName, Option<BlobKey>> = HashMap::new();
     let mut linked = HashSet::new();
     let mut links = Vec::new();
@@ -66,9 +74,14 @@ fn links(records: &[Record]) -> Vec<Link<'_>> {
             if let Some(key) = change.before
                 && linked.insert(key)
             {
+                let base = match newer.get(&change.entry) {
+                    Some(Some(base)) => Base::Stored(*base),
+                    Some(None) => Base::Whole,
+                    None => live(&change.entry).map_or(Base::Whole, Base::Live),
+                };
                 links.push(Link {
                     key,
-                    base: newer.get(&change.entry).copied().flatten(),
+                    base,
                     entry: &change.entry,
                 });
             }
@@ -83,12 +96,14 @@ fn links(records: &[Record]) -> Vec<Link<'_>> {
 fn limit_chains(links: &mut [Link]) {
     let mut depth: HashMap<BlobKey, usize> = HashMap::new();
     for link in links.iter_mut() {
-        let below = link
-            .base
-            .and_then(|base| depth.get(&base).copied())
-            .filter(|steps| steps + 1 < CHAIN);
+        let below = match link.base {
+            Base::Whole => None,
+            Base::Live(_) => Some(0),
+            Base::Stored(base) => depth.get(&base).copied(),
+        }
+        .filter(|steps| steps + 1 < CHAIN);
         if below.is_none() {
-            link.base = None;
+            link.base = Base::Whole;
         }
         depth.insert(link.key, below.map_or(0, |steps| steps + 1));
     }
@@ -162,8 +177,12 @@ fn plan(records: &[Record], current: FileHash, cutoff_ms: u64) -> Plan {
 }
 
 impl Plan {
-    fn compact(&mut self, history: &mut History) {
-        let mut links = links(&self.records);
+    fn compact(&mut self, history: &mut History, tip: Option<&Tip>, original: Original) {
+        let live = |entry: &EntryName| match original {
+            Original::Copy => None,
+            Original::FromHistory => tip.and_then(|tip| tip.key(entry)),
+        };
+        let mut links = links(&self.records, &live);
         limit_chains(&mut links);
         let mut placed = HashSet::new();
         let mut newest = Newest::default();
@@ -171,17 +190,27 @@ impl Plan {
             let Some(meta) = history.blob_meta(&link.key) else {
                 continue;
             };
-            let Some(text) = newest.read(history, link) else {
+            let Some(text) = newest.read(history, link, tip) else {
                 if meta.form != Form::Packed {
                     self.lost.insert(link.key);
                 }
                 continue;
             };
-            let base = link.base.filter(|base| placed.contains(base));
+            let base = match link.base {
+                Base::Stored(base) if placed.contains(&base) => Some(base),
+                Base::Live(base) => Some(base),
+                _ => None,
+            };
             if meta.form.base() != base {
                 let base_text = base.and_then(|base| match newest.of(link, &base) {
                     Some(text) => Some(Cow::Borrowed(text)),
-                    None => history.text(&base).ok().map(Cow::Owned),
+                    None if link.base == Base::Live(base) => tip
+                        .and_then(|tip| tip.text(link.entry, &base))
+                        .map(Cow::Owned),
+                    None => history
+                        .text(&base, Lookup::at(tip, link.entry))
+                        .ok()
+                        .map(Cow::Owned),
                 });
                 let delta = base.zip(base_text).and_then(|(base, base_text)| {
                     Some((base, text::squeeze(&text, Some(&base_text))?))
@@ -271,6 +300,7 @@ impl Plan {
         current: FileHash,
         written: &HashSet<BlobKey>,
         temp: &Path,
+        tip: Option<&Tip>,
     ) -> Result<(), Error> {
         let mut new = History::at(temp.to_owned());
         let records = new.records().map_err(prune_failed)?.to_vec();
@@ -299,11 +329,12 @@ impl Plan {
             return Err(not_safe());
         }
         let mut newest = Newest::default();
-        for link in &links(&records) {
-            let was = newest.read(history, link);
-            let now = newest.read(&mut new, link);
-            let unreadable =
-                now.is_none() && written.contains(&link.key) && !new.readable(&link.key);
+        for link in &links(&records, &|_| None) {
+            let was = newest.read(history, link, tip);
+            let now = newest.read(&mut new, link, tip);
+            let unreadable = now.is_none()
+                && written.contains(&link.key)
+                && !new.readable(&link.key, Lookup::at(tip, link.entry));
             if was != now || unreadable {
                 return Err(not_safe());
             }
@@ -339,9 +370,10 @@ impl History {
         old: &[Record],
         current: FileHash,
         temp: &Path,
+        tip: Option<&Tip>,
     ) -> Result<u64, Error> {
         let written = plan.write(self, temp).map_err(prune_failed)?;
-        plan.verify(self, old, current, &written, temp)?;
+        plan.verify(self, old, current, &written, temp, tip)?;
         let bytes_after = fs::metadata(temp).map_err(prune_failed)?.len();
         fs::rename(temp, &self.log).map_err(prune_failed)?;
         self.trusted.extend(written);
@@ -353,6 +385,8 @@ impl History {
         current: FileHash,
         cutoff_ms: u64,
         dry_run: bool,
+        tip: Option<&Tip>,
+        original: Original,
     ) -> Result<Pruned, Error> {
         if !dry_run {
             match fs::remove_file(self.temp()) {
@@ -372,7 +406,7 @@ impl History {
         let old = self.records().map_err(prune_failed)?.to_vec();
         let mut plan = plan(&old, current, cutoff_ms);
         if !dry_run {
-            plan.compact(self);
+            plan.compact(self, tip, original);
         }
         let unchanged = Pruned {
             points: 0,
@@ -391,7 +425,7 @@ impl History {
             });
         }
         let temp = self.temp();
-        let bytes_after = match self.replace_with(&plan, &old, current, &temp) {
+        let bytes_after = match self.replace_with(&plan, &old, current, &temp, tip) {
             Ok(bytes_after) => bytes_after,
             Err(error) => {
                 let _ = fs::remove_file(&temp);

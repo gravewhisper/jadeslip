@@ -1,25 +1,33 @@
-use super::{Book, CommitReport, Payload, WriterState, no_chapter_file};
+use super::seam::{Step, hit, sync_dir};
+use super::{Book, CommitReport, FileStamp, Payload, WriterState, no_chapter_file};
 use crate::backup::RevertTarget;
+use crate::backup::{Original, hash_of};
 use crate::book::Reader;
 use crate::chapter::decode_and_model;
 use crate::history::{
-    Change, DiffPart, History, PointId, PointKind, Pruned, Record, RecordIx, RecordKind, Staged,
-    StateAt, Version, damaged, diff_text, key_of, landed,
+    Chains, Change, DiffPart, Frame, History, Lookup, PointId, PointKind, Pruned, Record, RecordIx,
+    RecordKind, Staged, StateAt, Tip, Version, damaged, diff_text, key_of, landed,
 };
 use crate::library::now_ms;
 use crate::manage::unwrap_links;
 use crate::storage::remove_backups;
 use crate::zip::{
     Changes, EntryFate, EntryName, NewEntry, Packed, RevertKind, RevertRow, Rewritten, ZipEntry,
-    directory_diff,
+    ZipIndex, directory_diff,
 };
 use crate::{Error, FileHash, Limits};
 use std::collections::{BTreeSet, HashMap};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
+use std::path::Path;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 const MAX_NAME_CHARS: usize = 200;
+const PARALLEL_FROM: usize = 64;
+const TEXT_KINDS: [&str; 9] = [
+    "xhtml", "html", "htm", "xml", "opf", "ncx", "css", "svg", "txt",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Cause {
@@ -104,6 +112,19 @@ pub(super) fn rewritten_names(head: &Reader<File>, rewritten: &Rewritten) -> Vec
     names
 }
 
+fn not_placed(error: io::Error) -> Error {
+    Error::Book(format!(
+        "The new copy of this book could not be put in place. {}",
+        crate::plain_io(&error)
+    ))
+}
+
+fn kept_failed(detail: String) -> Error {
+    Error::Book(format!(
+        "This book's history could not be kept for the new copy, so it was not replaced. {detail}"
+    ))
+}
+
 fn detail(error: Error) -> String {
     match error {
         Error::Io(error) => crate::plain_io(&error).to_owned(),
@@ -130,35 +151,104 @@ impl Syncing {
     }
 }
 
+pub(super) struct Written<'a> {
+    pub(super) zip: &'a ZipIndex,
+    pub(super) source: &'a File,
+}
+
+fn is_text(name: &EntryName) -> bool {
+    name.as_str().rsplit_once('.').is_some_and(|(_, kind)| {
+        TEXT_KINDS
+            .iter()
+            .any(|text| kind.eq_ignore_ascii_case(text))
+    })
+}
+
+fn against_written(
+    packed: Packed,
+    name: &EntryName,
+    written: &Written,
+    chains: &Chains,
+    limits: &Limits,
+) -> Frame {
+    let delta = || {
+        if !is_text(name) || !chains.room_after(&key_of(&packed)) {
+            return None;
+        }
+        let entry = written.zip.entry(name)?;
+        let new = written
+            .zip
+            .read_packed(written.source, entry, limits)
+            .ok()?;
+        let base = key_of(&new);
+        let base_text = new.unpack(name.as_str()).ok()?;
+        let text = packed.clone().unpack(name.as_str()).ok()?;
+        Some(Frame::against(&packed, &text, base, &base_text))
+    };
+    delta().unwrap_or_else(|| Frame::anchored(&packed))
+}
+
+fn frames_of(
+    head: &Reader<File>,
+    written: Option<(&Written, &Chains)>,
+    names: &[EntryName],
+    limits: &Limits,
+) -> Result<Vec<Option<Frame>>, Error> {
+    names
+        .iter()
+        .map(|name| {
+            let Some(entry) = head.zip().entry(name) else {
+                return Ok(None);
+            };
+            let packed = head.zip().read_packed(head.source(), entry, limits)?;
+            Ok(Some(match written {
+                Some((written, chains)) => against_written(packed, name, written, chains, limits),
+                None => Frame::packed(&packed),
+            }))
+        })
+        .collect()
+}
+
 pub(super) fn start(
     history: &mut History,
     head: &Reader<File>,
+    written: Option<&Written>,
     names: Vec<EntryName>,
     limits: &Limits,
     record: impl FnOnce(Vec<Change>) -> Record,
 ) -> Result<Staged, String> {
-    let mut blobs = Vec::new();
-    let mut changes = Vec::new();
-    for name in names {
-        let before = match head.zip().entry(&name) {
-            Some(entry) => {
-                let packed = head
-                    .zip()
-                    .read_packed(head.source(), entry, limits)
-                    .map_err(detail)?;
-                let key = key_of(&packed);
-                blobs.push(packed);
-                Some(key)
-            }
-            None => None,
-        };
-        changes.push(Change {
-            entry: name,
-            before,
-        });
-    }
+    let chains = written
+        .map(|_| history.chains())
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let against = written.zip(chains.as_ref());
+    let frames = if names.len() < PARALLEL_FROM || against.is_none() {
+        frames_of(head, against, &names, limits).map_err(detail)?
+    } else {
+        let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
+        let per_thread = names.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = names
+                .chunks(per_thread)
+                .map(|chunk| scope.spawn(move || frames_of(head, against, chunk, limits)))
+                .collect();
+            workers.into_iter().try_fold(Vec::new(), |mut all, worker| {
+                all.extend(worker.join().expect("a history thread does not panic")?);
+                Ok::<_, Error>(all)
+            })
+        })
+        .map_err(detail)?
+    };
+    let changes = names
+        .into_iter()
+        .zip(&frames)
+        .map(|(entry, frame)| Change {
+            entry,
+            before: frame.as_ref().map(Frame::key),
+        })
+        .collect();
     history
-        .stage(blobs, record(changes))
+        .stage(frames.into_iter().flatten().collect(), record(changes))
         .map_err(|error| error.to_string())
 }
 
@@ -296,11 +386,15 @@ impl Book {
             )?,
             None => String::new(),
         };
+        let tip = self.tip(&head);
         let then = match at.version(entry) {
             Version::Now => now.clone(),
             Version::Then(None) => String::new(),
             Version::Then(Some(key)) => text_of(
-                state.history.blob(&key)?.unpack(entry.as_str())?,
+                state
+                    .history
+                    .blob(&key, Lookup::at(tip.as_ref(), entry))?
+                    .unpack(entry.as_str())?,
                 &self.limits,
             )?,
             Version::Unknown => return Err(gap_refusal()),
@@ -314,6 +408,7 @@ impl Book {
         let head = self.read();
         self.check_unchanged(&mut state)?;
         let (ix, at) = self.state_at(&mut state, id)?;
+        let tip = self.tip(&head);
         let mut changes = match target {
             RevertTarget::WholeBook => {
                 if !at.complete {
@@ -331,7 +426,8 @@ impl Book {
                         }
                         None => {}
                         Some(key) => {
-                            let packed = state.history.blob(key)?;
+                            let packed =
+                                state.history.blob(key, Lookup::at(tip.as_ref(), entry))?;
                             if !same_as(now, packed.crc32, packed.inflated) {
                                 targets.insert(
                                     entry.clone(),
@@ -379,7 +475,7 @@ impl Book {
                 let Some(key) = key else {
                     return Ok(CommitReport::nothing_to_do());
                 };
-                let packed = state.history.blob(&key)?;
+                let packed = state.history.blob(&key, Lookup::at(tip.as_ref(), &name))?;
                 if same_as(Some(now), packed.crc32, packed.inflated) {
                     return Ok(CommitReport::nothing_to_do());
                 }
@@ -406,7 +502,99 @@ impl Book {
         let mut state = self.lock_state();
         let _lock = self.data.lock()?;
         let current = self.file_hash(&mut state)?;
-        state.history.prune(current, cutoff_ms, dry_run)
+        let head = self.read();
+        let tip = self.tip(&head);
+        state
+            .history
+            .prune(current, cutoff_ms, dry_run, tip.as_ref(), self.original)
+    }
+
+    fn tip<'h>(&'h self, head: &'h Reader<File>) -> Option<Tip<'h>> {
+        (self.original == Original::FromHistory)
+            .then(|| Tip::new(head.zip(), head.source(), &self.limits))
+    }
+
+    pub fn replace_with(&self, incoming: &Path) -> Result<(), Error> {
+        let mut state = self.lock_state();
+        let _lock = self.data.lock()?;
+        let current = self.file_hash(&mut state)?;
+        let stamp = state.stamp;
+        let file = File::open(incoming)?;
+        file.sync_all()?;
+        let incoming_hash = hash_of(&file)?;
+        let reader = Reader::open(file, self.limits)?;
+        if incoming_hash != current {
+            self.keep_outgoing(&mut state, &reader, current, incoming_hash)?;
+        }
+        state.slot = None;
+        let mut slot = self.data.find_valid(current);
+        if let Some(slot) = &mut slot {
+            slot.set_pending(incoming_hash).map_err(not_placed)?;
+        }
+        let placed = hit(Step::OutgoingKept).map_err(not_placed).and_then(|()| {
+            let unchanged = File::open(&self.path)
+                .and_then(|file| hash_of(&file))
+                .is_ok_and(|on_disk| on_disk == current)
+                && fs::metadata(&self.path).is_ok_and(|meta| FileStamp::of(&meta) == stamp);
+            if !unchanged {
+                return Err(Error::ChangedOnDisk);
+            }
+            fs::rename(incoming, &self.path).map_err(not_placed)
+        });
+        if let Err(error) = placed {
+            if let Some(slot) = &mut slot {
+                let _ = slot.clear_pending();
+            }
+            return Err(error);
+        }
+        let dir_synced = sync_dir(self.path.parent().unwrap_or(Path::new(".")));
+        if let (Ok(()), Some(slot)) = (dir_synced, &mut slot) {
+            let _ = slot.settle(incoming_hash);
+        }
+        state.stamp = FileStamp::of(&fs::metadata(&self.path)?);
+        state.hash = incoming_hash;
+        *self
+            .head
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(reader);
+        Ok(())
+    }
+
+    fn keep_outgoing(
+        &self,
+        state: &mut WriterState,
+        incoming: &Reader<File>,
+        current: FileHash,
+        incoming_hash: FileHash,
+    ) -> Result<(), Error> {
+        let records = state.history.records()?;
+        if records
+            .last()
+            .is_some_and(|last| last.file_before == current && last.file_after == incoming_hash)
+        {
+            return Ok(());
+        }
+        let head = self.read();
+        let names = diffed_names(&head, incoming);
+        let written = Written {
+            zip: incoming.zip(),
+            source: incoming.source(),
+        };
+        let written = (self.original == Original::FromHistory).then_some(&written);
+        let rows = head.rows().len();
+        let staged = start(
+            &mut state.history,
+            &head,
+            written,
+            names,
+            &self.limits,
+            |changes| Cause::Save.record(rows, current, incoming_hash, changes),
+        )
+        .map_err(kept_failed)?;
+        state
+            .history
+            .finish_aside(&staged)
+            .map_err(|error| kept_failed(crate::plain_io(&error).to_owned()))
     }
 
     pub fn delete_backups(&self) -> Result<u64, Error> {

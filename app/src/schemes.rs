@@ -611,6 +611,7 @@ mod tests {
         std::fs::write(data.join("library.json"), b"{}").unwrap();
         let library = Library::open(LibraryConfig {
             data_dir: data.clone(),
+            original: jadeslip_core::Original::Copy,
         })
         .unwrap();
         let get = |url: &str| cover_response(&library, &url.parse::<Uri>().unwrap());

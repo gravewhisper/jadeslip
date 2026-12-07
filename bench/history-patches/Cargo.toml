@@ -1,0 +1,17 @@
+[package]
+name = "history-patches"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+similar = { version = "2", features = ["bytes"] }
+zstd = "0.13"
+miniz_oxide = "0.8"
+zlib-rs = { version = "0.6", default-features = false, features = ["std", "rust-allocator"] }
+
+[profile.release]
+opt-level = 3

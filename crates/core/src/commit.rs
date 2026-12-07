@@ -9,7 +9,8 @@ pub use history::{HistoryPoint, PointChanges};
 use history::{Cause, Syncing};
 
 use crate::backup::{
-    BackupStatus, BookData, RevertTarget, Slot, hash_of, hex_of, record_alias, resolve_identity,
+    BackupStatus, BookData, Original, RevertTarget, Slot, hash_of, hex_of, record_alias,
+    resolve_identity,
 };
 use crate::book::{Extracted, Reader};
 use crate::chapter::decode_source;
@@ -140,6 +141,7 @@ pub struct Book {
     path: PathBuf,
     identity: Fingerprint,
     data: BookData,
+    original: Original,
     limits: Limits,
     head: RwLock<Arc<Reader<File>>>,
     writer: Mutex<WriterState>,
@@ -385,7 +387,7 @@ fn verify_rewrite(
 
 impl Book {
     pub fn open(path: &Path, data_dir: &Path, key: BookKey, limits: Limits) -> Result<Book, Error> {
-        Book::open_with(path, data_dir, limits, |_| key)
+        Book::open_with(path, data_dir, limits, Original::Copy, |_| key)
     }
 
     pub fn open_by_fingerprint(
@@ -393,13 +395,23 @@ impl Book {
         data_dir: &Path,
         limits: Limits,
     ) -> Result<Book, Error> {
-        Book::open_with(path, data_dir, limits, BookKey::of)
+        Book::open_with(path, data_dir, limits, Original::Copy, BookKey::of)
     }
 
-    fn open_with(
+    pub(crate) fn open_keeping(
         path: &Path,
         data_dir: &Path,
         limits: Limits,
+        original: Original,
+    ) -> Result<Book, Error> {
+        Book::open_with(path, data_dir, limits, original, BookKey::of)
+    }
+
+    pub(crate) fn open_with(
+        path: &Path,
+        data_dir: &Path,
+        limits: Limits,
+        original: Original,
         key_of: impl FnOnce(&Fingerprint) -> BookKey,
     ) -> Result<Book, Error> {
         let path = fs::canonicalize(path)?;
@@ -414,6 +426,7 @@ impl Book {
             path,
             identity,
             data,
+            original,
             limits,
             head: RwLock::new(Arc::new(reader)),
             writer: Mutex::new(WriterState {
@@ -1207,9 +1220,27 @@ impl Book {
         let timer = Instant::now();
         let (rows, file_before) = (head.rows().len(), slot.ledger.head);
         let record = move |changes| cause.record(rows, file_before, hash, changes);
+        let written = match self.original {
+            Original::Copy => None,
+            Original::FromHistory => {
+                let source = File::open(&temp.path).map_err(save_failed)?;
+                let zip = ZipIndex::parse(&source, &self.limits).map_err(would_break)?;
+                Some((source, zip))
+            }
+        };
+        let written = written
+            .as_ref()
+            .map(|(source, zip)| history::Written { zip, source });
         let staged = rewritten.as_ref().map(|rewritten| {
             let names = history::rewritten_names(head, rewritten);
-            history::start(&mut state.history, head, names, &self.limits, record)
+            history::start(
+                &mut state.history,
+                head,
+                written.as_ref(),
+                names,
+                &self.limits,
+                record,
+            )
         });
         phases.history = timer.elapsed();
 
@@ -1245,20 +1276,33 @@ impl Book {
         if syncing.is_none() {
             let names = history::diffed_names(head, &reader);
             syncing = Some(
-                history::start(&mut state.history, head, names, &self.limits, record)
-                    .map(Syncing::spawn),
+                history::start(
+                    &mut state.history,
+                    head,
+                    written.as_ref(),
+                    names,
+                    &self.limits,
+                    record,
+                )
+                .map(Syncing::spawn),
             );
         }
 
         let timer = Instant::now();
         let pending = slot.set_pending(hash).map_err(save_failed);
-        if let Some(Err(detail)) =
-            syncing.map(|started| started.and_then(|sync| sync.finish(&mut state.history)))
-        {
-            warnings.push(history_warning(&detail));
-        }
+        let recorded =
+            match syncing.map(|started| started.and_then(|sync| sync.finish(&mut state.history))) {
+                Some(Err(detail)) if self.original == Original::FromHistory => {
+                    Err(history_refusal(&detail))
+                }
+                Some(Err(detail)) => {
+                    warnings.push(history_warning(&detail));
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
         phases.ledger_pending = timer.elapsed();
-        let replaced = pending.and_then(|()| {
+        let replaced = pending.and(recorded).and_then(|()| {
             let timer = Instant::now();
             let unchanged = File::open(&self.path)
                 .and_then(|file| hash_of(&file))
@@ -1364,6 +1408,12 @@ fn live_records(slot: &Slot, names: &BTreeSet<EntryName>) -> Vec<DeletedRecord> 
 
 pub(crate) fn no_chapter_file() -> Error {
     Error::Book("This chapter's file is missing from the book.".to_owned())
+}
+
+fn history_refusal(detail: &str) -> Error {
+    Error::SaveFailed(format!(
+        "This save could not be added to the book's history, so the book was not changed. {detail}"
+    ))
 }
 
 fn history_warning(detail: &str) -> String {

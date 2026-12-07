@@ -1,6 +1,6 @@
 use crate::anchor::Anchor;
-use crate::backup::BookData;
 use crate::backup::resolve_identity;
+use crate::backup::{BookData, Original};
 use crate::book::Reader;
 use crate::chapter::VisibleText;
 use crate::commit::seam::{Step, hit, sync_dir, sync_file};
@@ -39,6 +39,7 @@ pub use managed::{AddOutcome, Migration, ShelfAdd};
 
 pub struct LibraryConfig {
     pub data_dir: PathBuf,
+    pub original: Original,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -224,6 +225,7 @@ type Records = BTreeMap<BookKey, ShelfEntry>;
 
 pub struct Library {
     data_dir: PathBuf,
+    original: Original,
     records: Mutex<Records>,
     covers: Mutex<()>,
     words: Mutex<()>,
@@ -400,6 +402,7 @@ impl Library {
         };
         Ok(Arc::new(Library {
             data_dir,
+            original: config.original,
             records: Mutex::new(records),
             covers: Mutex::new(()),
             words: Mutex::new(()),
@@ -408,6 +411,10 @@ impl Library {
 
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
+    }
+
+    pub fn original(&self) -> Original {
+        self.original
     }
 
     fn lock(&self) -> MutexGuard<'_, Records> {
@@ -525,14 +532,14 @@ impl Library {
     }
 
     pub fn open_book(self: &Arc<Self>, path: &Path) -> Result<Book, Error> {
-        let book = Book::open_by_fingerprint(path, &self.data_dir, DEFAULT_LIMITS)?;
+        let book = Book::open_keeping(path, &self.data_dir, DEFAULT_LIMITS, self.original)?;
         let _ = self.note(&book, true);
         Ok(book)
     }
 
     pub fn create_book(self: &Arc<Self>, meta: &NewBookMeta) -> Result<Book, Error> {
         let path = self.create_in_library(meta)?;
-        Book::open_by_fingerprint(&path, &self.data_dir, DEFAULT_LIMITS)
+        Book::open_keeping(&path, &self.data_dir, DEFAULT_LIMITS, self.original)
     }
 
     pub fn refresh(&self, book: &Book) {
@@ -759,7 +766,7 @@ impl Library {
         let entry = self
             .entry(key)
             .ok_or_else(|| Error::Book("That book is not on the shelf.".to_owned()))?;
-        let book = Book::open_by_fingerprint(&entry.path, &self.data_dir, DEFAULT_LIMITS)?;
+        let book = Book::open_keeping(&entry.path, &self.data_dir, DEFAULT_LIMITS, self.original)?;
         if BookKey::of(&book.identity()) != key {
             return Err(Error::Book(format!(
                 "{} now holds a different book, so {refused}.",

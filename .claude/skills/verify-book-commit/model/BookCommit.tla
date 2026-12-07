@@ -1,7 +1,7 @@
 ---- MODULE BookCommit ----
 EXTENDS Integers, FiniteSets, TLC
 
-CONSTANTS Procs, MaxCommits, MaxCrashes, MaxPowerCuts, MaxExternal, DirSyncCanFail, Mutant
+CONSTANTS Procs, MaxCommits, MaxCrashes, MaxPowerCuts, MaxExternal, DirSyncCanFail, HistoryOnly, Mutant
 
 NONE == -1
 TORN == -2
@@ -254,15 +254,20 @@ SetPending(p) ==
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, bakVis, bakDur, created, order, lock,
                    stamp, open, slot, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
+Refuse(p) ==
+    /\ mem' = [mem EXCEPT ![p] = Led(mem[p].head, NONE)]
+    /\ StoreLedger(slot[p], Led(mem[p].head, NONE))
+    /\ Abort(p)
+
 RecheckStamp(p) ==
     /\ pc[p] = "c_recheck"
     /\ recheckGen' = [recheckGen EXCEPT ![p] = gen]
-    /\ IF (StampSame(p) /\ (bookVis = open[p] \/ Mutant = "stamp_only_recheck")) \/ Mutant = "no_recheck"
-       THEN /\ Goto(p, "c_rename")
-            /\ UNCHANGED <<ledVis, ledDur, mem, lock>>
-       ELSE /\ mem' = [mem EXCEPT ![p] = Led(mem[p].head, NONE)]
-            /\ StoreLedger(slot[p], Led(mem[p].head, NONE))
-            /\ Abort(p)
+    /\ \/ /\ IF (StampSame(p) /\ (bookVis = open[p] \/ Mutant = "stamp_only_recheck")) \/ Mutant = "no_recheck"
+             THEN /\ Goto(p, "c_rename")
+                  /\ UNCHANGED <<ledVis, ledDur, mem, lock>>
+             ELSE Refuse(p)
+       \/ /\ HistoryOnly
+          /\ Refuse(p)
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, bakVis, bakDur, created, order,
                    stamp, open, slot, newv, revert, myGen, countVars, flagVars>>
 

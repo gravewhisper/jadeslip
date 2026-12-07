@@ -267,9 +267,13 @@ fn ready_from(book: Book, library: &Library, writing: bool) -> Result<Ready, Err
 
 impl Session {
     pub fn start(path: Option<OsString>) -> Session {
-        let library = data_dir()
+        let library = data_dir().ok().and_then(|data_dir| {
+            Library::open(LibraryConfig {
+                data_dir,
+                original: jadeslip_core::Original::Copy,
+            })
             .ok()
-            .and_then(|data_dir| Library::open(LibraryConfig { data_dir }).ok());
+        });
         let session = Session {
             opening: Arc::new(OnceLock::new()),
             current: Arc::new(RwLock::new(None)),

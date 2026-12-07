@@ -155,6 +155,7 @@ fn clean(session: &Session, cutoff_ms: u64, dry_run: bool, open: OpenBook) -> Re
                 &entry.path,
                 cutoff_ms,
                 dry_run,
+                library.original(),
             ) {
                 Ok(Pruning::Done(pruned)) => Some(pruned),
                 Ok(Pruning::Skipped) | Err(_) => None,

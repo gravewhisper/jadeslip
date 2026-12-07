@@ -8,11 +8,12 @@ pub use prune::Pruned;
 
 use crate::backup::{hex, hex_of, parse_hex};
 use crate::commit::seam::{Step, hit, sync_dir};
-use crate::zip::{EntryName, Packed, ReadAt};
-use crate::{Error, FileHash};
+use crate::zip::{EntryName, Packed, ReadAt, ZipIndex};
+use crate::{Error, FileHash, Limits};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Seek, SeekFrom, Write};
@@ -30,6 +31,8 @@ const SUM_LEN: usize = 32;
 const BLOB_META_LEN: usize = KEY_LEN + 2 + 4 + 8;
 const TEXT_META_LEN: usize = KEY_LEN + KEY_LEN + 4 + 8 + SUM_LEN;
 const MAX_CHAIN: usize = 64;
+const READS_PER_VERSION: usize = 4 * MAX_CHAIN;
+const CHAIN: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct BlobKey([u8; 32]);
@@ -407,27 +410,130 @@ enum Stored {
     Text(Vec<u8>),
 }
 
-fn text_within(
-    file: &File,
-    index: &Index,
-    key: &BlobKey,
-    newer: Option<(&BlobKey, &[u8])>,
-) -> Option<Stored> {
-    read_key(file, index, key, newer, 0)
+pub(crate) struct Tip<'a> {
+    zip: &'a ZipIndex,
+    source: &'a File,
+    limits: &'a Limits,
+    keys: RefCell<HashMap<EntryName, Option<BlobKey>>>,
+    every: OnceCell<HashMap<BlobKey, EntryName>>,
+}
+
+impl<'a> Tip<'a> {
+    pub(crate) fn new(zip: &'a ZipIndex, source: &'a File, limits: &'a Limits) -> Tip<'a> {
+        Tip {
+            zip,
+            source,
+            limits,
+            keys: RefCell::new(HashMap::new()),
+            every: OnceCell::new(),
+        }
+    }
+
+    fn packed(&self, entry: &EntryName) -> Option<Packed> {
+        let found = self.zip.entry(entry)?;
+        self.zip.read_packed(self.source, found, self.limits).ok()
+    }
+
+    pub(crate) fn key(&self, entry: &EntryName) -> Option<BlobKey> {
+        if let Some(known) = self.keys.borrow().get(entry) {
+            return *known;
+        }
+        let key = self.packed(entry).map(|packed| BlobKey::of(&packed));
+        self.keys.borrow_mut().insert(entry.clone(), key);
+        key
+    }
+
+    pub(crate) fn text(&self, entry: &EntryName, key: &BlobKey) -> Option<Vec<u8>> {
+        if self.key(entry)? != *key {
+            return None;
+        }
+        self.live_text(entry)
+    }
+
+    fn live_text(&self, entry: &EntryName) -> Option<Vec<u8>> {
+        self.packed(entry)?.unpack(entry.as_str()).ok()
+    }
+
+    fn anywhere(&self, key: &BlobKey) -> Option<Vec<u8>> {
+        let every = self.every.get_or_init(|| {
+            self.zip
+                .entries()
+                .iter()
+                .filter_map(|entry| Some((self.key(&entry.name)?, entry.name.clone())))
+                .collect()
+        });
+        self.text(every.get(key)?, key)
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Lookup<'l> {
+    newer: Option<(&'l BlobKey, &'l [u8])>,
+    tip: Option<(&'l Tip<'l>, &'l EntryName)>,
+}
+
+impl<'l> Lookup<'l> {
+    pub(crate) fn at(tip: Option<&'l Tip<'l>>, entry: &'l EntryName) -> Lookup<'l> {
+        Lookup {
+            newer: None,
+            tip: tip.map(|tip| (tip, entry)),
+        }
+    }
+
+    fn with_newer(self, newer: Option<(&'l BlobKey, &'l [u8])>) -> Lookup<'l> {
+        Lookup { newer, ..self }
+    }
+
+    fn near(&self, base: &BlobKey) -> Option<Vec<u8>> {
+        match self.newer {
+            Some((key, text)) if key == base => Some(text.to_vec()),
+            _ => self.tip.and_then(|(tip, entry)| tip.text(entry, base)),
+        }
+    }
+
+    fn far(&self, base: &BlobKey) -> Option<Vec<u8>> {
+        let (tip, entry) = self.tip?;
+        tip.anywhere(base).or_else(|| tip.live_text(entry))
+    }
+}
+
+fn text_within(file: &File, index: &Index, key: &BlobKey, lookup: Lookup) -> Option<Stored> {
+    read_key(file, index, key, lookup, &mut Walk::new())
+}
+
+struct Walk {
+    path: Vec<BlobKey>,
+    left: usize,
+}
+
+impl Walk {
+    fn new() -> Walk {
+        Walk {
+            path: Vec::new(),
+            left: READS_PER_VERSION,
+        }
+    }
 }
 
 fn read_key(
     file: &File,
     index: &Index,
     key: &BlobKey,
-    newer: Option<(&BlobKey, &[u8])>,
-    depth: usize,
+    lookup: Lookup,
+    walk: &mut Walk,
 ) -> Option<Stored> {
-    index
-        .blobs
-        .get(key)?
-        .iter()
-        .find_map(|meta| read_copy(file, index, key, meta, newer, depth))
+    if walk.path.len() > MAX_CHAIN || walk.path.contains(key) {
+        return None;
+    }
+    walk.path.push(*key);
+    let found = index.blobs.get(key).and_then(|copies| {
+        copies.iter().rev().find_map(|meta| {
+            walk.left = walk.left.checked_sub(1)?;
+            read_copy(file, index, key, meta, lookup, walk)
+        })
+    });
+    walk.path.pop();
+    found
 }
 
 fn read_copy(
@@ -435,19 +541,19 @@ fn read_copy(
     index: &Index,
     key: &BlobKey,
     meta: &BlobMeta,
-    newer: Option<(&BlobKey, &[u8])>,
-    depth: usize,
+    lookup: Lookup,
+    walk: &mut Walk,
 ) -> Option<Stored> {
     let payload = checked_payload(file, meta, key)?;
     let base = match meta.form {
         Form::Packed => return packed_from(&payload, meta, key).map(Stored::Packed),
         Form::Text(None) => None,
-        Form::Text(Some(base)) => Some(match newer {
-            Some((newer_key, newer_text)) if *newer_key == base => newer_text.to_vec(),
-            _ if depth >= MAX_CHAIN => return None,
-            _ => match read_key(file, index, &base, newer, depth + 1)? {
-                Stored::Packed(packed) => packed.unpack("").ok()?,
-                Stored::Text(text) => text,
+        Form::Text(Some(base)) => Some(match lookup.near(&base) {
+            Some(text) => text,
+            None => match read_key(file, index, &base, lookup, walk) {
+                Some(Stored::Packed(packed)) => packed.unpack("").ok()?,
+                Some(Stored::Text(text)) => text,
+                None => lookup.far(&base)?,
             },
         }),
     };
@@ -461,7 +567,9 @@ fn pick(file: &File, index: &Index, key: &BlobKey) -> Option<BlobMeta> {
     }
     copies
         .iter()
-        .find(|meta| read_copy(file, index, key, meta, None, 0).is_some())
+        .find(|meta| {
+            read_copy(file, index, key, meta, Lookup::default(), &mut Walk::new()).is_some()
+        })
         .or_else(|| {
             copies
                 .iter()
@@ -469,6 +577,83 @@ fn pick(file: &File, index: &Index, key: &BlobKey) -> Option<BlobMeta> {
         })
         .or(copies.first())
         .copied()
+}
+
+pub(crate) struct Frame {
+    key: BlobKey,
+    kind: u8,
+    payload: Vec<u8>,
+    anchored: bool,
+}
+
+impl Frame {
+    pub(crate) fn packed(packed: &Packed) -> Frame {
+        let key = BlobKey::of(packed);
+        Frame {
+            key,
+            kind: BLOB,
+            payload: blob_payload(key, packed),
+            anchored: false,
+        }
+    }
+
+    pub(crate) fn against(packed: &Packed, text: &[u8], base: BlobKey, base_text: &[u8]) -> Frame {
+        let whole = Frame::anchored(packed);
+        let Some(body) = text::squeeze(text, Some(base_text)) else {
+            return whole;
+        };
+        if (TEXT_META_LEN + body.len()) * 10 > whole.payload.len() * 9 {
+            return whole;
+        }
+        Frame {
+            kind: TEXT,
+            payload: text_payload(whole.key, Some(base), text, &body),
+            ..whole
+        }
+    }
+
+    pub(crate) fn anchored(packed: &Packed) -> Frame {
+        Frame {
+            anchored: true,
+            ..Frame::packed(packed)
+        }
+    }
+
+    fn may_reuse(&self, newest: &BlobMeta) -> bool {
+        !self.anchored || newest.form.base().is_none() || newest.form == self.form()
+    }
+
+    fn form(&self) -> Form {
+        match self.kind {
+            TEXT => Form::Text(base_at(&self.payload)),
+            _ => Form::Packed,
+        }
+    }
+
+    pub(crate) fn key(&self) -> BlobKey {
+        self.key
+    }
+}
+
+pub(crate) struct Chains(HashMap<BlobKey, Vec<BlobKey>>);
+
+impl Chains {
+    pub(crate) fn room_after(&self, key: &BlobKey) -> bool {
+        self.depth_to(key, 0) + 1 < CHAIN
+    }
+
+    fn depth_to(&self, key: &BlobKey, depth: usize) -> usize {
+        if depth + 1 >= CHAIN {
+            return depth;
+        }
+        self.0.get(key).map_or(depth, |older| {
+            older
+                .iter()
+                .map(|key| self.depth_to(key, depth + 1))
+                .max()
+                .unwrap_or(depth)
+        })
+    }
 }
 
 fn blob_payload(key: BlobKey, packed: &Packed) -> Vec<u8> {
@@ -540,36 +725,38 @@ impl History {
         pick(&file, index, key)
     }
 
-    fn stored(&mut self, key: &BlobKey, newer: Option<(&BlobKey, &[u8])>) -> Result<Stored, Error> {
+    fn stored(&mut self, key: &BlobKey, lookup: Lookup) -> Result<Stored, Error> {
         let file = File::open(&self.log).map_err(|_| damaged())?;
         let index = self.refresh_from(&file).map_err(|_| damaged())?;
-        text_within(&file, index, key, newer).ok_or_else(damaged)
+        text_within(&file, index, key, lookup).ok_or_else(damaged)
     }
 
-    pub(crate) fn blob(&mut self, key: &BlobKey) -> Result<Packed, Error> {
-        Ok(match self.stored(key, None)? {
+    pub(crate) fn blob(&mut self, key: &BlobKey, lookup: Lookup) -> Result<Packed, Error> {
+        Ok(match self.stored(key, lookup)? {
             Stored::Packed(packed) => packed,
             Stored::Text(text) => Packed::of(&text),
         })
     }
 
-    pub(crate) fn text(&mut self, key: &BlobKey) -> Result<Vec<u8>, Error> {
-        self.text_from(key, None)
-    }
-
-    fn text_from(
-        &mut self,
-        key: &BlobKey,
-        newer: Option<(&BlobKey, &[u8])>,
-    ) -> Result<Vec<u8>, Error> {
-        match self.stored(key, newer)? {
+    pub(crate) fn text(&mut self, key: &BlobKey, lookup: Lookup) -> Result<Vec<u8>, Error> {
+        match self.stored(key, lookup)? {
             Stored::Packed(packed) => packed.unpack("").map_err(|_| damaged()),
             Stored::Text(text) => Ok(text),
         }
     }
 
-    pub(crate) fn readable(&mut self, key: &BlobKey) -> bool {
-        self.stored(key, None).is_ok()
+    pub(crate) fn readable(&mut self, key: &BlobKey, lookup: Lookup) -> bool {
+        self.stored(key, lookup).is_ok()
+    }
+
+    pub(crate) fn chains(&mut self) -> io::Result<Chains> {
+        let mut older: HashMap<BlobKey, Vec<BlobKey>> = HashMap::new();
+        for (key, copies) in &self.refresh()?.blobs {
+            for base in copies.iter().filter_map(|meta| meta.form.base()) {
+                older.entry(base).or_default().push(*key);
+            }
+        }
+        Ok(Chains(older))
     }
 
     fn copy_of(&mut self, key: &BlobKey) -> Option<Vec<u8>> {
@@ -583,7 +770,7 @@ impl History {
     }
 
     pub(crate) fn append(&mut self, blobs: Vec<Packed>, record: Record) -> io::Result<()> {
-        let staged = self.stage(blobs, record)?;
+        let staged = self.stage(blobs.iter().map(Frame::packed).collect(), record)?;
         let synced = staged.sync();
         self.finish(&staged, synced)
     }
@@ -594,22 +781,31 @@ impl History {
         Ok(())
     }
 
-    pub(crate) fn stage(&mut self, blobs: Vec<Packed>, record: Record) -> io::Result<Staged> {
-        let index = self.refresh()?;
-        let end = index.end;
-        let indexed: HashSet<BlobKey> = blobs
-            .iter()
-            .map(BlobKey::of)
-            .filter(|key| index.blobs.contains_key(key))
-            .collect();
-        let reusable: HashSet<&BlobKey> = indexed.intersection(&self.trusted).collect();
+    pub(crate) fn finish_aside(&mut self, staged: &Staged) -> io::Result<()> {
+        staged.finish(staged.sync())
+    }
+
+    pub(crate) fn stage(&mut self, frames: Vec<Frame>, record: Record) -> io::Result<Staged> {
+        let trusted = std::mem::take(&mut self.trusted);
+        let found = self.refresh().map(|index| {
+            let reusable: HashSet<BlobKey> = frames
+                .iter()
+                .filter(|frame| {
+                    let newest = index.blobs.get(&frame.key).and_then(|copies| copies.last());
+                    trusted.contains(&frame.key)
+                        && newest.is_some_and(|newest| frame.may_reuse(newest))
+                })
+                .map(|frame| frame.key)
+                .collect();
+            (index.end, reusable)
+        });
+        self.trusted = trusted;
+        let (end, reusable) = found?;
         let mut out = Vec::new();
-        let mut keys = Vec::new();
-        for packed in &blobs {
-            let key = BlobKey::of(packed);
-            if !reusable.contains(&key) && !keys.contains(&key) {
-                keys.push(key);
-                out.extend_from_slice(&frame(BLOB, &blob_payload(key, packed)));
+        let mut keys = HashSet::new();
+        for kept in &frames {
+            if !reusable.contains(&kept.key) && keys.insert(kept.key) {
+                out.extend_from_slice(&frame(kept.kind, &kept.payload));
             }
         }
         out.extend_from_slice(&frame(RECORD, &record.to_bytes()));
@@ -645,7 +841,7 @@ pub(crate) struct Staged {
     start: u64,
     dir: PathBuf,
     created: bool,
-    keys: Vec<BlobKey>,
+    keys: HashSet<BlobKey>,
 }
 
 impl Staged {
@@ -731,6 +927,10 @@ impl StateAt {
 }
 
 impl Landed<'_> {
+    pub(crate) fn reaches_current(&self) -> bool {
+        !self.gap_at_end
+    }
+
     pub(crate) fn find(&self, id: PointId) -> Option<RecordIx> {
         self.points
             .iter()

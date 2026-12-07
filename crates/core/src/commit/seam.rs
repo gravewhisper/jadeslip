@@ -44,6 +44,7 @@ pub(crate) enum Step {
     PruneSynced,
     PruneRenamed,
     PruneDirSynced,
+    OutgoingKept,
 }
 
 #[cfg(not(test))]

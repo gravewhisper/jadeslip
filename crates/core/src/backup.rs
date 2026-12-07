@@ -29,6 +29,13 @@ pub enum BackupStatus {
     OtherFileOnly,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Original {
+    #[default]
+    Copy,
+    FromHistory,
+}
+
 pub enum RevertTarget {
     Chapter(EntryName),
     WholeBook,
