@@ -259,6 +259,20 @@ struct Index {
     records: Vec<Record>,
 }
 
+pub(crate) struct Versions<'h> {
+    file: File,
+    index: &'h Index,
+}
+
+impl Versions<'_> {
+    pub(crate) fn blob(&self, key: &BlobKey, lookup: Lookup) -> Option<Packed> {
+        Some(match text_within(&self.file, self.index, key, lookup)? {
+            Stored::Packed(packed) => packed,
+            Stored::Text(text) => Packed::of(&text),
+        })
+    }
+}
+
 pub(crate) struct History {
     log: PathBuf,
     index: Option<Index>,
@@ -736,11 +750,17 @@ impl History {
         text_within(&file, index, key, lookup).ok_or_else(damaged)
     }
 
+    pub(crate) fn versions(&mut self) -> io::Result<Versions<'_>> {
+        let file = File::open(&self.log)?;
+        let index = self.refresh_from(&file)?;
+        Ok(Versions { file, index })
+    }
+
     pub(crate) fn blob(&mut self, key: &BlobKey, lookup: Lookup) -> Result<Packed, Error> {
-        Ok(match self.stored(key, lookup)? {
-            Stored::Packed(packed) => packed,
-            Stored::Text(text) => Packed::of(&text),
-        })
+        self.versions()
+            .ok()
+            .and_then(|versions| versions.blob(key, lookup))
+            .ok_or_else(damaged)
     }
 
     pub(crate) fn text(&mut self, key: &BlobKey, lookup: Lookup) -> Result<Vec<u8>, Error> {

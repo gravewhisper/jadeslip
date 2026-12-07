@@ -529,3 +529,47 @@ fn an_old_copy_is_released_only_when_the_oldest_point_rebuilds_it() {
     assert_eq!(released, 0);
     assert_eq!(copies_in(&scratch), 1);
 }
+
+#[test]
+fn a_whole_book_put_back_rebuilds_thousands_of_chapters_exactly() {
+    let scratch = Scratch::new("history-only-thousands");
+    let path = scratch.place(&fixture("large-h1-p"));
+    let book = scratch.open_as(Original::FromHistory);
+    let chapters = editable_chapters(&book.read()).len();
+    assert!(chapters >= 6000);
+    retitle_every_chapter(&book, "QQQALL");
+    let report = book.revert(RevertTarget::WholeBook).unwrap();
+    assert_eq!(report.entries_rewritten as usize, chapters);
+    assert_same(
+        &entries_of(&path),
+        &entries_of(&fixture("large-h1-p")),
+        "the original",
+    );
+}
+
+#[test]
+fn a_damaged_version_among_thousands_is_named_and_nothing_is_written() {
+    let scratch = Scratch::new("history-only-thousands-damaged");
+    let path = scratch.place(&fixture("large-h1-p"));
+    let book = scratch.open_as(Original::FromHistory);
+    retitle_every_chapter(&book, "QQQALL");
+    drop(book);
+    let log = scratch
+        .data()
+        .join(format!("books/{:032x}/history/log", KEY.0));
+    let mut bytes = fs::read(&log).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0xff;
+    fs::write(&log, bytes).unwrap();
+    let before = fs::read(&path).unwrap();
+    let book = scratch.open_as(Original::FromHistory);
+    let error = book.revert(RevertTarget::WholeBook).unwrap_err();
+    assert!(
+        error
+            .user_message()
+            .ends_with("is damaged, so nothing was restored."),
+        "{error:?}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(scratch.stray_temps(), 0);
+}

@@ -459,6 +459,47 @@ fn rebuilt(
     Ok(packed)
 }
 
+fn rebuilt_all(
+    history: &mut History,
+    head: &Reader<File>,
+    tip_limits: Option<&Limits>,
+    wanted: &[(&EntryName, &BlobKey)],
+) -> Result<Vec<Packed>, Error> {
+    let versions = history.versions().ok();
+    let rebuild = |chunk: &[(&EntryName, &BlobKey)]| -> Result<Vec<Packed>, Error> {
+        let tip = tip_limits.map(|limits| Tip::new(head.zip(), head.source(), limits));
+        chunk
+            .iter()
+            .map(|&(entry, key)| {
+                let packed = versions
+                    .as_ref()
+                    .and_then(|versions| versions.blob(key, Lookup::at(tip.as_ref(), entry)))
+                    .ok_or_else(|| entry_damaged(entry))?;
+                packed
+                    .clone()
+                    .unpack(entry.as_str())
+                    .map_err(|_| entry_damaged(entry))?;
+                Ok(packed)
+            })
+            .collect()
+    };
+    if wanted.len() < PARALLEL_FROM {
+        return rebuild(wanted);
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let rebuild = &rebuild;
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = wanted
+            .chunks(wanted.len().div_ceil(threads))
+            .map(|chunk| scope.spawn(move || rebuild(chunk)))
+            .collect();
+        workers.into_iter().try_fold(Vec::new(), |mut all, worker| {
+            all.extend(worker.join().expect("a history thread does not panic")?);
+            Ok(all)
+        })
+    })
+}
+
 fn rebuilds_copy(
     history: &mut History,
     head: &Reader<File>,
@@ -578,27 +619,24 @@ impl Book {
                     ));
                 }
                 let mut targets = HashMap::new();
+                let mut wanted = Vec::new();
                 for (entry, before) in &at.known {
-                    let now = head.zip().entry(entry);
                     match before {
-                        None if now.is_some() => {
+                        None if head.zip().entry(entry).is_some() => {
                             targets.insert(entry.clone(), None);
                         }
                         None => {}
-                        Some(key) => {
-                            let packed = rebuilt(
-                                &mut state.history,
-                                key,
-                                Lookup::at(tip.as_ref(), entry),
-                                entry,
-                            )?;
-                            if !same_as(now, packed.crc32, packed.inflated) {
-                                targets.insert(
-                                    entry.clone(),
-                                    Some(NewEntry::from_packed(entry.clone(), packed)),
-                                );
-                            }
-                        }
+                        Some(key) => wanted.push((entry, key)),
+                    }
+                }
+                let limits = tip.is_some().then_some(&self.limits);
+                let packed = rebuilt_all(&mut state.history, head, limits, &wanted)?;
+                for ((entry, _), packed) in wanted.into_iter().zip(packed) {
+                    if !same_as(head.zip().entry(entry), packed.crc32, packed.inflated) {
+                        targets.insert(
+                            entry.clone(),
+                            Some(NewEntry::from_packed(entry.clone(), packed)),
+                        );
                     }
                 }
                 Restoring {
