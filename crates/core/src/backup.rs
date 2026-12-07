@@ -193,6 +193,14 @@ impl Slot {
         Ok(file)
     }
 
+    pub(crate) fn remove_copy(&self) -> io::Result<u64> {
+        let path = self.backup_path();
+        let freed = fs::metadata(&path)?.len();
+        fs::remove_file(&path)?;
+        sync_dir(&self.dir)?;
+        Ok(freed)
+    }
+
     fn store(&self, stage: LedgerWrite) -> io::Result<()> {
         let path = self.dir.join(LEDGER_FILE);
         let temp = TempFile::beside(&path)?;
@@ -370,7 +378,7 @@ impl BookData {
         Ok(settled)
     }
 
-    pub(crate) fn find_valid(&self, current: FileHash) -> Option<Slot> {
+    pub(crate) fn find_valid(&self, current: FileHash, original: Original) -> Option<Slot> {
         let mut candidates: Vec<Slot> = self
             .slots()
             .into_iter()
@@ -379,25 +387,43 @@ impl BookData {
         candidates.sort_by_key(|slot| std::cmp::Reverse(slot.ledger.created_at));
         let mut slot = candidates
             .into_iter()
-            .find(|slot| slot.open_verified().is_ok())?;
+            .find(|slot| original == Original::FromHistory || slot.open_verified().is_ok())?;
         slot.ledger.head = current;
         Some(slot)
     }
 
-    pub(crate) fn ensure(&self, book_path: &Path, current: FileHash) -> Result<Slot, Error> {
-        match self.find_valid(current) {
+    pub(crate) fn ensure(
+        &self,
+        book_path: &Path,
+        current: FileHash,
+        original: Original,
+    ) -> Result<Slot, Error> {
+        match self.find_valid(current, original) {
             Some(slot) => Ok(slot),
-            None => self.create(book_path, current),
+            None => self.create(book_path, current, original),
         }
     }
 
-    fn create(&self, book_path: &Path, current: FileHash) -> Result<Slot, Error> {
+    pub(crate) fn with_copy(&self) -> Vec<Slot> {
+        self.slots()
+            .into_iter()
+            .filter(|slot| slot.backup_path().is_file())
+            .collect()
+    }
+
+    fn create(
+        &self,
+        book_path: &Path,
+        current: FileHash,
+        original: Original,
+    ) -> Result<Slot, Error> {
         let dir = self.backups().join(hex(&current));
         fs::create_dir_all(&dir).map_err(backup_failed)?;
         let backup = dir.join(BACKUP_FILE);
-        let keep = File::open(&backup)
-            .and_then(|file| hash_of(&file))
-            .is_ok_and(|hash| hash == current);
+        let keep = original == Original::FromHistory
+            || File::open(&backup)
+                .and_then(|file| hash_of(&file))
+                .is_ok_and(|hash| hash == current);
         if !keep {
             let temp = TempFile::beside(&backup).map_err(backup_failed)?;
             self.copy_verified(book_path, temp.file(), current)?;

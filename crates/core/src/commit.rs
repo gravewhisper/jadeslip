@@ -566,7 +566,7 @@ impl Book {
             return Ok(slot);
         }
         self.recover_locked()?;
-        Ok(slot.insert(self.data.ensure(&self.path, current)?))
+        Ok(slot.insert(self.data.ensure(&self.path, current, self.original)?))
     }
 
     fn valid_slot<'s>(
@@ -575,7 +575,7 @@ impl Book {
         head: &Reader<File>,
     ) -> Result<Option<&'s mut Slot>, Error> {
         if slot.as_ref().is_none_or(|slot| !slot.is_stored()) {
-            *slot = self.data.find_valid(hash_of(head.source())?);
+            *slot = self.data.find_valid(hash_of(head.source())?, self.original);
         }
         Ok(slot.as_mut())
     }
@@ -584,19 +584,31 @@ impl Book {
         let mut state = self.lock_state();
         let head = self.read();
         self.check_unchanged(&mut state)?;
-        if let Some(slot) = self.valid_slot(&mut state.slot, &head)? {
-            let names = head.entry_names();
-            let deleted = slot
-                .deleted_records()
-                .into_iter()
-                .flat_map(|record| record.chapters)
-                .filter(|member| !entry_in(&names, &member.entry))
-                .map(|member| member.chapter)
-                .collect();
-            return Ok(BackupStatus::Valid {
-                created_at: slot.ledger.created_at,
-                deleted,
-            });
+        let from_history = match self.original {
+            Original::Copy => None,
+            Original::FromHistory => match self.original_status(&mut state)? {
+                Some(created_at) => Some(created_at),
+                None if state.history.records()?.is_empty() => return Ok(BackupStatus::None),
+                None => return Ok(BackupStatus::OtherFileOnly),
+            },
+        };
+        let names = head.entry_names();
+        let slot = self.valid_slot(&mut state.slot, &head)?;
+        let deleted = |slot: &Slot| deleted_since(slot, &names);
+        match (from_history, slot) {
+            (Some(created_at), slot) => {
+                return Ok(BackupStatus::Valid {
+                    created_at,
+                    deleted: slot.map(|slot| deleted(slot)).unwrap_or_default(),
+                });
+            }
+            (None, Some(slot)) => {
+                return Ok(BackupStatus::Valid {
+                    created_at: slot.ledger.created_at,
+                    deleted: deleted(slot),
+                });
+            }
+            (None, None) => {}
         }
         Ok(if self.data.has_any_slot() {
             BackupStatus::OtherFileOnly
@@ -609,6 +621,9 @@ impl Book {
         let mut state = self.lock_state();
         let head = self.read();
         self.check_unchanged(&mut state)?;
+        if self.original == Original::FromHistory {
+            return self.original_rows(&mut state);
+        }
         let slot = self
             .valid_slot(&mut state.slot, &head)?
             .ok_or_else(no_usable_backup)?;
@@ -618,6 +633,9 @@ impl Book {
     }
 
     pub fn revert(&self, target: RevertTarget) -> Result<CommitReport, Error> {
+        if self.original == Original::FromHistory {
+            return self.revert_from_history(target);
+        }
         let mut state = self.lock_state();
         let _lock = self.data.lock()?;
         let head = self.read();
@@ -1373,6 +1391,15 @@ impl Book {
             phases,
         })
     }
+}
+
+fn deleted_since(slot: &Slot, names: &BTreeSet<EntryName>) -> Vec<crate::manage::DeletedChapter> {
+    slot.deleted_records()
+        .into_iter()
+        .flat_map(|record| record.chapters)
+        .filter(|member| !entry_in(names, &member.entry))
+        .map(|member| member.chapter)
+        .collect()
 }
 
 fn entry_in(names: &std::collections::BTreeSet<EntryName>, entry: &str) -> bool {

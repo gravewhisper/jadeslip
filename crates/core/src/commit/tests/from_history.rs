@@ -407,3 +407,125 @@ fn entries_from(bytes: &[u8]) -> Entries {
     fs::write(scratch.book_path(), bytes).unwrap();
     entries_of(&scratch.book_path())
 }
+
+fn copies_in(scratch: &Scratch) -> usize {
+    fs::read_dir(scratch.data().join(format!("books/{:032x}/backups", KEY.0)))
+        .map(|dirs| {
+            dirs.filter_map(Result::ok)
+                .filter(|dir| dir.path().join("book.epub").is_file())
+                .count()
+        })
+        .unwrap_or(0)
+}
+
+#[test]
+fn without_a_copy_put_back_the_original_restores_the_oldest_point() {
+    let scratch = Scratch::new("history-only-original");
+    let path = scratch.place(&fixture(SMALL));
+    let book = scratch.open_as(Original::FromHistory);
+    assert!(matches!(book.backup_status().unwrap(), BackupStatus::None));
+    assert_eq!(
+        book.revert(RevertTarget::WholeBook)
+            .unwrap()
+            .entries_rewritten,
+        0
+    );
+    walk(&scratch, &book);
+    assert_eq!(copies_in(&scratch), 0);
+    assert!(matches!(
+        book.backup_status().unwrap(),
+        BackupStatus::Valid { .. }
+    ));
+    assert!(!book.revert_list().unwrap().is_empty());
+    book.revert(RevertTarget::WholeBook).unwrap();
+    assert_same(
+        &entries_of(&path),
+        &entries_of(&fixture(SMALL)),
+        "the original",
+    );
+    assert!(book.revert_list().unwrap().is_empty());
+    edit_chapter(&book, 1, "QQQAGAIN");
+    let chapter = editable_chapters(&book.read())[1].name.clone();
+    book.revert(RevertTarget::Chapter(chapter)).unwrap();
+    assert_same(
+        &entries_of(&path),
+        &entries_of(&fixture(SMALL)),
+        "one chapter",
+    );
+    assert_eq!(copies_in(&scratch), 0);
+}
+
+#[test]
+fn pruning_without_a_copy_keeps_the_oldest_point_and_folds_the_rest_into_it() {
+    for original in [Original::Copy, Original::FromHistory] {
+        let scratch = Scratch::new("history-only-prune-oldest");
+        scratch.place(&fixture(SMALL));
+        let book = scratch.open_as(original);
+        for marker in ["QQQONE", "QQQTWO", "QQQTHREE", "QQQFOUR"] {
+            edit_chapter(&book, 0, marker);
+            edit_chapter(&book, 1, marker);
+        }
+        let pruned = book.prune_history(later_than_now(), false).unwrap();
+        assert!(pruned.points > 0, "{original:?}");
+        drop(book);
+        let book = scratch.open_as(original);
+        let oldest = book.history().unwrap().pop().unwrap();
+        book.restore_point(oldest.id, RevertTarget::WholeBook)
+            .unwrap();
+        let restored = entries_of(&scratch.book_path());
+        let reached = differing(&restored, &entries_of(&fixture(SMALL))).is_empty();
+        assert_eq!(reached, original == Original::FromHistory, "{original:?}");
+    }
+}
+
+#[test]
+fn a_damaged_version_is_named_and_nothing_is_written() {
+    let scratch = Scratch::new("history-only-damaged");
+    let path = scratch.place(&fixture(SMALL));
+    let book = scratch.open_as(Original::FromHistory);
+    let target = editable_chapters(&book.read())[0].name.clone();
+    edit_chapter(&book, 0, "QQQONE");
+    drop(book);
+    let log = scratch
+        .data()
+        .join(format!("books/{:032x}/history/log", KEY.0));
+    let mut bytes = fs::read(&log).unwrap();
+    assert_eq!(&bytes[..4], b"JSH1");
+    bytes[20] ^= 0xff;
+    fs::write(&log, bytes).unwrap();
+    let before = fs::read(&path).unwrap();
+    let book = scratch.open_as(Original::FromHistory);
+    let error = book.revert(RevertTarget::WholeBook).unwrap_err();
+    assert!(error.user_message().contains(target.as_str()), "{error:?}");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(scratch.stray_temps(), 0);
+}
+
+#[test]
+fn an_old_copy_is_released_only_when_the_oldest_point_rebuilds_it() {
+    let scratch = Scratch::new("history-only-release");
+    let path = scratch.place(&fixture(SMALL));
+    let book = scratch.open_as(Original::Copy);
+    edit_chapter(&book, 0, "QQQONE");
+    edit_chapter(&book, 1, "QQQTWO");
+    drop(book);
+    assert_eq!(copies_in(&scratch), 1);
+    let book = scratch.open_as(Original::FromHistory);
+    assert!(book.release_original_copy().unwrap() > 0);
+    assert_eq!(copies_in(&scratch), 0);
+    book.revert(RevertTarget::WholeBook).unwrap();
+    assert_same(&entries_of(&path), &entries_of(&fixture(SMALL)), "released");
+
+    let scratch = Scratch::new("history-only-keep-copy");
+    scratch.place(&fixture(SMALL));
+    let book = scratch.open_as(Original::Copy);
+    for marker in ["QQQONE", "QQQTWO", "QQQTHREE"] {
+        edit_chapter(&book, 0, marker);
+    }
+    book.prune_history(later_than_now(), false).unwrap();
+    drop(book);
+    let released =
+        crate::storage::release_original_copy(&scratch.data(), KEY, &scratch.book_path()).unwrap();
+    assert_eq!(released, 0);
+    assert_eq!(copies_in(&scratch), 1);
+}

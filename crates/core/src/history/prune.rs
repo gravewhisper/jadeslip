@@ -126,7 +126,7 @@ fn fold(into: &mut Record, seen: &mut HashSet<EntryName>, from: &Record) {
     into.file_after = from.file_after;
 }
 
-fn plan(records: &[Record], current: FileHash, cutoff_ms: u64) -> Plan {
+fn plan(records: &[Record], current: FileHash, cutoff_ms: u64, keep_oldest: bool) -> Plan {
     let view = landed(records, current);
     let newest = view.points.len().saturating_sub(1);
     let mut plan = Plan {
@@ -141,7 +141,8 @@ fn plan(records: &[Record], current: FileHash, cutoff_ms: u64) -> Plan {
     for (ix, (id, record)) in view.points.iter().enumerate() {
         let keep = matches!(record.kind, RecordKind::Named { .. })
             || record.at >= cutoff_ms
-            || ix == newest;
+            || ix == newest
+            || (keep_oldest && ix == 0);
         if keep {
             seen = record
                 .changes
@@ -404,7 +405,7 @@ impl History {
             Err(error) => return Err(prune_failed(error)),
         };
         let old = self.records().map_err(prune_failed)?.to_vec();
-        let mut plan = plan(&old, current, cutoff_ms);
+        let mut plan = plan(&old, current, cutoff_ms, original == Original::FromHistory);
         if !dry_run {
             plan.compact(self, tip, original);
         }

@@ -51,7 +51,7 @@ What is checked: two windows (processes) on the same book with one shared data f
 - `checks/crash-then-power-cut`: one process crash, then one power cut. About 0.5 M states.
 - `checks/failed-flushes`: any book-folder fsync may fail, plus one crash and one power cut. About 1.0 M states.
 
-- `checks/history-only-crashes`, `checks/history-only-power-cut` and `checks/history-only-failed-flushes`: the same bounds with `HistoryOnly = TRUE`, the phone's `Original::FromHistory`, where any save or revert may be refused after its pending write because its history could not be written. About 5.1 M, 3.6 M and 1.3 M states.
+- `checks/history-only-crashes`, `checks/history-only-power-cut` and `checks/history-only-failed-flushes`: the same bounds with `HistoryOnly = TRUE`, the phone's `Original::FromHistory`, where any save or revert may be refused after its pending write because its history could not be written, and the first save writes the ledger with no backup copy (`HasCopy`): `BookData::create` skips the copy and `find_valid` takes a ledger without one. `BackupBeforeLedger` holds trivially there, and `RevertReachable` still checks that the ledger `find_valid` picks starts at the original, which `Book::revert` no longer reads in this mode: it restores the oldest history point, which `verify-book-history` checks as `OriginalKept`. About 5.1 M, 3.6 M and 1.3 M states.
 
 Each check covers everything within its bounds and nothing beyond them. A one-off run of `failed-flushes` with four commits and one outside write (66 M states, about 3 minutes) also passed on 2026-11-10.
 
@@ -88,9 +88,9 @@ The model was last confirmed against the code at **commit `8cd6d51`** (2026-12-0
 | `StartSave`, `StartRevert`, `TakeLock` | `Book::save_changes`, `save_chapter`, `manage`, `edit_details`, `revert` and `replace_with` taking `lock_state` and `BookData::lock`. `replace_with` is a save whose new version is another device's copy: it takes the slot with `find_valid` instead of `ensure_slot`, so it never creates one, and goes through `SetPending`, `RecheckStamp`, `RenameOverBook`, `SyncBookDir` and `Settle` in the same order |
 | `CheckUnchanged` | `Book::check_unchanged`: the same stamp (no hash), or a different stamp but the on-disk hash equals the cached `slot.ledger.head`, in which case the cached slot is dropped and `state.hash` takes the on-disk hash |
 | `ShowBackupStatus` | `Book::backup_status` → `valid_slot` → `BookData::find_valid`, which caches a slot whose in-memory ledger keeps the disk's `pending_head` |
-| `RevertSlot` | `Book::revert(WholeBook)` → `valid_slot` → `find_valid` (no recover), plus the `at_base` early return, then into `commit` |
+| `RevertSlot` | `Book::revert(WholeBook)` → `valid_slot` → `find_valid` (no recover), plus the `at_base` early return, then into `commit`. With `Original::FromHistory`, `revert_from_history` restores the oldest history point through `restore_at` instead, a save to the original's content as long as `OriginalKept` holds |
 | `EnsureSlot`, `RecoverThenFind` | the cached-slot drop at the top of `Book::commit` when `pending_head` is set (or when `Slot::is_stored` finds its ledger gone, which needs another window deleting backups and is outside the model), then `Book::ensure_slot(state.hash)` → `recover_locked` (folder fsync, may fail) → `BookData::ensure` → `find_valid`, or `create` when the path still hashes to `state.hash` (`copy_verified`) |
-| `CreateBackup`, `CreateLedger` | `BookData::create`: copy, fsync and rename `book.epub` and sync the folders, then `Slot::store(Created)` |
+| `CreateBackup`, `CreateLedger` | `BookData::create`: copy, fsync and rename `book.epub` (skipped with `Original::FromHistory`, `HasCopy`) and sync the folders, then `Slot::store(Created)` |
 | `WriteTemp`, `SyncTemp` | `create_temp`, `rewrite` or `Payload::Restore` into the temp, then `sync_file(.., TempSynced)`; in `Book::replace_with`, the incoming file's `sync_all` |
 | `SetPending` | `slot.set_pending(hash)`, which writes the window's in-memory ledger with `pending_head` |
 | `Refuse` | with `Original::FromHistory`, a failed `Syncing::finish` in `Book::commit`: `pending.and(recorded)` fails, so the rename is skipped and `slot.clear_pending()` runs |
@@ -102,7 +102,7 @@ The model was last confirmed against the code at **commit `8cd6d51`** (2026-12-0
 | `Crash`, `PowerCut` | a process dying at any step; power loss that keeps fsynced data and any version renamed since the last folder fsync |
 | `ExternalWrite` | another program replacing the book file, or editing it in place while keeping its `FileStamp` |
 
-The covered functions are listed in `scripts/coverage.py` (`COVERED`, 31 functions; `coverage.py list` prints them).
+The covered functions are listed in `scripts/coverage.py` (`COVERED`, 32 functions; `coverage.py list` prints them).
 
 ## Does my change touch this?
 

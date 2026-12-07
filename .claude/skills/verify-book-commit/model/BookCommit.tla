@@ -26,9 +26,11 @@ countVars == <<nextVer, commits, crashes, cuts, externals>>
 flagVars == <<missed, clobbered>>
 vars == <<fsVars, lock, procVars, countVars, flagVars>>
 
+HasCopy(b) == b \in bakVis \/ HistoryOnly
+
 Matches(b, cur) ==
     /\ ledVis[b] # NoLed
-    /\ b \in bakVis
+    /\ HasCopy(b)
     /\ (ledVis[b].head = cur \/ ledVis[b].pending = cur)
 
 FindValid(cur) ==
@@ -178,7 +180,7 @@ RevertSlot(p) ==
 RecoverThenFind(p) ==
     LET recovered == Recovered(ledVis, bookVis)
         cur == open[p]
-        usable(b) == recovered[b] # NoLed /\ b \in bakVis
+        usable(b) == recovered[b] # NoLed /\ HasCopy(b)
                      /\ (recovered[b].head = cur \/ recovered[b].pending = cur)
         found == IF \E b \in Vers : usable(b)
                  THEN CHOOSE b \in Vers : usable(b) /\ \A c \in Vers : usable(c) => created[c] <= created[b]
@@ -214,8 +216,8 @@ EnsureSlot(p) ==
 
 CreateBackup(p) ==
     /\ pc[p] = "c_create_backup"
-    /\ bakVis' = bakVis \cup {slot[p]}
-    /\ bakDur' = bakDur \cup {slot[p]}
+    /\ bakVis' = IF HistoryOnly THEN bakVis ELSE bakVis \cup {slot[p]}
+    /\ bakDur' = IF HistoryOnly THEN bakDur ELSE bakDur \cup {slot[p]}
     /\ Goto(p, IF Mutant = "ledger_before_backup" THEN "c_temp" ELSE "c_create_ledger")
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, ledVis, ledDur, created, order, lock,
                    stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
@@ -360,7 +362,7 @@ Spec == Init /\ [][Next]_vars
 
 BookNeverTorn == bookVis # TORN
 
-BackupBeforeLedger == \A b \in Vers : ledVis[b] # NoLed => b \in bakVis
+BackupBeforeLedger == \A b \in Vers : ledVis[b] # NoLed => b \in bakVis \/ HistoryOnly
 
 RevertReachable ==
     (lock = FREE /\ externals = 0 /\ \E b \in Vers : ledVis[b] # NoLed)

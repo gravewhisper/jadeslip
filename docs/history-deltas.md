@@ -1,6 +1,6 @@
 # Store each save's old chapters as deltas
 
-Status: proposal, with a throwaway prototype in `bench/history-patches/`.
+Status: built for `Original::FromHistory`. The throwaway prototype that measured the options is in `bench/history-patches/`.
 
 ## The problem
 

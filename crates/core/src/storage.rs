@@ -155,6 +155,24 @@ pub fn replace_book(
     Book::open_with(book, data_dir, DEFAULT_LIMITS, original, |_| key)?.replace_with(incoming)
 }
 
+pub fn release_original_copy(data_dir: &Path, key: BookKey, book: &Path) -> Result<u64, Error> {
+    if !BookData::new(data_dir, key)
+        .root()
+        .join(BACKUPS_DIR)
+        .exists()
+    {
+        return Ok(0);
+    }
+    Book::open_with(
+        book,
+        data_dir,
+        DEFAULT_LIMITS,
+        Original::FromHistory,
+        |_| key,
+    )?
+    .release_original_copy()
+}
+
 pub fn history_fits(data_dir: &Path, key: BookKey, book: &Path) -> Result<bool, Error> {
     let mut history = History::new(BookData::new(data_dir, key).root());
     let records = history.records()?;

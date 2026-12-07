@@ -37,6 +37,7 @@ COVERED = [
     ("crates/core/src/backup.rs", "BookData", "find_valid"),
     ("crates/core/src/backup.rs", "BookData", "ensure"),
     ("crates/core/src/backup.rs", "BookData", "create"),
+    ("crates/core/src/commit/history.rs", "Book", "revert_from_history"),
     ("crates/core/src/backup.rs", "BookData", "copy_verified"),
     ("crates/core/src/commit/history.rs", "Book", "replace_with"),
     ("crates/core/src/commit/seam.rs", "", "sync_file"),

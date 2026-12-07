@@ -169,6 +169,16 @@ NoPointLost ==
     \A ix \in Views : LET pts == Shown(ix) IN
         \A v \in vouched : v.id \in pruned \/ v.before = disk \/ \E j \in 1..Len(pts) : pts[j].rec.before = v.before
 
+OriginalKept ==
+    HistoryOnly /\ ~foreign =>
+        \A ix \in Views : LET pts == Shown(ix) IN
+            disk = Original \/
+            /\ Len(pts) > 0
+            /\ LET s == StateAt(pts, disk, 1) IN
+                /\ s.before = Original
+                /\ s.complete
+                /\ \A e \in DOMAIN s.known : s.known[e] # 0 => Readable(log, ix, s.known[e])
+
 NoFalseGap ==
     clean =>
         \A ix \in Views : LET pts == Shown(ix) IN
@@ -476,12 +486,15 @@ UnwrittenBase == Mutant \in {"unwritten_base", "unwritten_base_verified", "verif
 WrongBase == Mutant \in {"wrong_base", "wrong_base_verified", "wrong_base_unchecked"}
 StaleBase == Mutant \in {"stale_base", "stale_base_verified"}
 
+KeepsOldest == HistoryOnly /\ Mutant # "drop_oldest"
+
 KeepPoint(pts, k, c) ==
     \/ pts[k].rec.kind = "named" /\ Mutant # "drop_named"
     \/ pts[k].rec.id >= c
     \/ k = Len(pts) /\ Mutant # "drop_newest"
+    \/ k = 1 /\ KeepsOldest
 
-MayDrop(pts, k, c) == pts[k].rec.kind = "save" /\ pts[k].rec.id < c /\ k # Len(pts)
+MayDrop(pts, k, c) == pts[k].rec.kind = "save" /\ pts[k].rec.id < c /\ k # Len(pts) /\ ~(k = 1 /\ KeepsOldest)
 
 Folded(into, from, seen) ==
     LET fresh == IF Mutant = "fold_last" THEN DOMAIN All(from) ELSE DOMAIN All(from) \ seen

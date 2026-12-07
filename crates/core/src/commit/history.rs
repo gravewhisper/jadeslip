@@ -5,8 +5,8 @@ use crate::backup::{Original, hash_of};
 use crate::book::Reader;
 use crate::chapter::decode_and_model;
 use crate::history::{
-    Chains, Change, DiffPart, Frame, History, Lookup, PointId, PointKind, Pruned, Record, RecordIx,
-    RecordKind, Staged, StateAt, Tip, Version, damaged, diff_text, key_of, landed,
+    BlobKey, Chains, Change, DiffPart, Frame, History, Lookup, PointId, PointKind, Pruned, Record,
+    RecordIx, RecordKind, Staged, StateAt, Tip, Version, damaged, diff_text, key_of, landed,
 };
 use crate::library::now_ms;
 use crate::manage::unwrap_links;
@@ -348,33 +348,172 @@ impl Book {
         let mut state = self.lock_state();
         let (_, at) = self.state_at(&mut state, id)?;
         let head = self.read();
-        let mut rows = Vec::new();
-        for (entry, before) in &at.known {
-            let now = head.zip().entry(entry);
-            let kind = match (before, now) {
-                (None, Some(_)) => RevertKind::Added,
-                (Some(_), None) => RevertKind::Removed,
-                (Some(key), Some(_)) => {
-                    let meta = state.history.blob_meta(key).ok_or_else(damaged)?;
-                    if same_as(now, meta.crc32, meta.inflated) {
-                        continue;
-                    }
-                    RevertKind::Changed
-                }
-                (None, None) => continue,
-            };
-            rows.push(RevertRow {
-                entry: entry.clone(),
-                kind,
-            });
-        }
-        rows.sort_by(|a, b| a.entry.cmp(&b.entry));
         Ok(PointChanges {
-            rows,
+            rows: rows_at(&mut state.history, &head, &at)?,
             complete: at.complete,
         })
     }
 
+    fn oldest(&self, state: &mut WriterState) -> Result<Option<(RecordIx, StateAt, u64)>, Error> {
+        let current = self.file_hash(state)?;
+        let records = state.history.records()?;
+        let view = landed(records, current);
+        Ok(view
+            .points
+            .first()
+            .and_then(|(ix, record)| Some((*ix, view.state_at(*ix)?, record.at))))
+    }
+
+    pub(super) fn original_status(&self, state: &mut WriterState) -> Result<Option<u64>, Error> {
+        Ok(self
+            .oldest(state)?
+            .filter(|(_, at, _)| at.complete)
+            .map(|(_, _, at_ms)| at_ms / 1000))
+    }
+
+    pub(super) fn original_rows(&self, state: &mut WriterState) -> Result<Vec<RevertRow>, Error> {
+        let head = self.read();
+        match self.oldest(state)? {
+            Some((_, at, _)) => rows_at(&mut state.history, &head, &at),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub(super) fn revert_from_history(&self, target: RevertTarget) -> Result<CommitReport, Error> {
+        let mut state = self.lock_state();
+        let _lock = self.data.lock()?;
+        let head = self.read();
+        self.check_unchanged(&mut state)?;
+        let Some((ix, at, _)) = self.oldest(&mut state)? else {
+            return Ok(CommitReport::nothing_to_do());
+        };
+        let whole = matches!(target, RevertTarget::WholeBook);
+        let report = self.restore_at(&mut state, &head, ix, &at, target)?;
+        if whole && let Some(slot) = &state.slot {
+            let _ = slot.clear_deleted();
+        }
+        Ok(report)
+    }
+
+    pub fn release_original_copy(&self) -> Result<u64, Error> {
+        if self.original != Original::FromHistory {
+            return Ok(0);
+        }
+        let mut state = self.lock_state();
+        let _lock = self.data.lock()?;
+        let head = self.read();
+        self.check_unchanged(&mut state)?;
+        let current = self.file_hash(&mut state)?;
+        let oldest = self.oldest(&mut state)?;
+        let tip = self.tip(&head);
+        let mut freed = 0;
+        for slot in self.data.with_copy() {
+            let Ok(copy) = slot.open_verified() else {
+                continue;
+            };
+            let Ok(copy_zip) = ZipIndex::parse(&copy, &self.limits) else {
+                continue;
+            };
+            let rebuilds = slot.ledger.base == current
+                || oldest.as_ref().is_some_and(|(_, at, _)| {
+                    rebuilds_copy(&mut state.history, &head, at, &copy_zip, tip.as_ref())
+                });
+            if rebuilds {
+                freed += slot.remove_copy()?;
+            }
+        }
+        Ok(freed)
+    }
+}
+
+fn entry_damaged(entry: &EntryName) -> Error {
+    Error::Book(format!(
+        "The saved version of {} is damaged, so nothing was restored.",
+        entry.as_str()
+    ))
+}
+
+fn rebuilt(
+    history: &mut History,
+    key: &BlobKey,
+    lookup: Lookup,
+    entry: &EntryName,
+) -> Result<Packed, Error> {
+    let packed = history
+        .blob(key, lookup)
+        .map_err(|_| entry_damaged(entry))?;
+    packed
+        .clone()
+        .unpack(entry.as_str())
+        .map_err(|_| entry_damaged(entry))?;
+    Ok(packed)
+}
+
+fn rebuilds_copy(
+    history: &mut History,
+    head: &Reader<File>,
+    at: &StateAt,
+    copy: &ZipIndex,
+    tip: Option<&Tip>,
+) -> bool {
+    if !at.complete {
+        return false;
+    }
+    let names: BTreeSet<EntryName> = copy
+        .entries()
+        .iter()
+        .chain(head.zip().entries())
+        .map(|entry| entry.name.clone())
+        .chain(at.known.keys().cloned())
+        .collect();
+    names.iter().all(|name| {
+        let expected = copy.entry(name).map(|entry| (entry.crc32, entry.inflated));
+        let got = match at.version(name) {
+            Version::Now => head
+                .zip()
+                .entry(name)
+                .map(|entry| (entry.crc32, entry.inflated)),
+            Version::Then(None) => None,
+            Version::Then(Some(key)) => match rebuilt(history, &key, Lookup::at(tip, name), name) {
+                Ok(packed) => Some((packed.crc32, packed.inflated)),
+                Err(_) => return false,
+            },
+            Version::Unknown => return false,
+        };
+        got == expected
+    })
+}
+
+fn rows_at(
+    history: &mut History,
+    head: &Reader<File>,
+    at: &StateAt,
+) -> Result<Vec<RevertRow>, Error> {
+    let mut rows = Vec::new();
+    for (entry, before) in &at.known {
+        let now = head.zip().entry(entry);
+        let kind = match (before, now) {
+            (None, Some(_)) => RevertKind::Added,
+            (Some(_), None) => RevertKind::Removed,
+            (Some(key), Some(_)) => {
+                let meta = history.blob_meta(key).ok_or_else(damaged)?;
+                if same_as(now, meta.crc32, meta.inflated) {
+                    continue;
+                }
+                RevertKind::Changed
+            }
+            (None, None) => continue,
+        };
+        rows.push(RevertRow {
+            entry: entry.clone(),
+            kind,
+        });
+    }
+    rows.sort_by(|a, b| a.entry.cmp(&b.entry));
+    Ok(rows)
+}
+
+impl Book {
     pub fn history_diff(&self, id: PointId, entry: &EntryName) -> Result<Vec<DiffPart>, Error> {
         let mut state = self.lock_state();
         let (_, at) = self.state_at(&mut state, id)?;
@@ -408,7 +547,18 @@ impl Book {
         let head = self.read();
         self.check_unchanged(&mut state)?;
         let (ix, at) = self.state_at(&mut state, id)?;
-        let tip = self.tip(&head);
+        self.restore_at(&mut state, &head, ix, &at, target)
+    }
+
+    fn restore_at(
+        &self,
+        state: &mut WriterState,
+        head: &Reader<File>,
+        ix: RecordIx,
+        at: &StateAt,
+        target: RevertTarget,
+    ) -> Result<CommitReport, Error> {
+        let tip = self.tip(head);
         let mut changes = match target {
             RevertTarget::WholeBook => {
                 if !at.complete {
@@ -426,8 +576,12 @@ impl Book {
                         }
                         None => {}
                         Some(key) => {
-                            let packed =
-                                state.history.blob(key, Lookup::at(tip.as_ref(), entry))?;
+                            let packed = rebuilt(
+                                &mut state.history,
+                                key,
+                                Lookup::at(tip.as_ref(), entry),
+                                entry,
+                            )?;
                             if !same_as(now, packed.crc32, packed.inflated) {
                                 targets.insert(
                                     entry.clone(),
@@ -475,11 +629,16 @@ impl Book {
                 let Some(key) = key else {
                     return Ok(CommitReport::nothing_to_do());
                 };
-                let packed = state.history.blob(&key, Lookup::at(tip.as_ref(), &name))?;
+                let packed = rebuilt(
+                    &mut state.history,
+                    &key,
+                    Lookup::at(tip.as_ref(), &name),
+                    &name,
+                )?;
                 if same_as(Some(now), packed.crc32, packed.inflated) {
                     return Ok(CommitReport::nothing_to_do());
                 }
-                let entry = self.unwrapped(&head, &at, &name, packed)?;
+                let entry = self.unwrapped(head, at, &name, packed)?;
                 Restoring {
                     targets: HashMap::from([(name, Some(entry))]),
                     spine_delta: 0,
@@ -490,8 +649,8 @@ impl Book {
             return Ok(CommitReport::nothing_to_do());
         }
         self.commit(
-            &mut state,
-            &head,
+            state,
+            head,
             Payload::Rewrite(&mut changes),
             None,
             Cause::Restore(ix),
@@ -527,7 +686,7 @@ impl Book {
             self.keep_outgoing(&mut state, &reader, current, incoming_hash)?;
         }
         state.slot = None;
-        let mut slot = self.data.find_valid(current);
+        let mut slot = self.data.find_valid(current, self.original);
         if let Some(slot) = &mut slot {
             slot.set_pending(incoming_hash).map_err(not_placed)?;
         }
