@@ -1,5 +1,5 @@
 {
- "sync_commit": "a8639e4f4c9e902fa35c80096e1d29d370a2e9c6",
+ "sync_commit": "676be7bb7d13666cdc412206cdcbe1c6ec52468b",
  "items": [
   {
    "file": "crates/core/src/history.rs",
@@ -41,7 +41,19 @@
    "file": "crates/core/src/history.rs",
    "owner": "History",
    "fn": "blob",
-   "sha256": "1d9c12d1d647768a106427b10e88110874b35e849f35a6053f2d2e57cf99ab18"
+   "sha256": "6f03c86a4d863782e4084033025c8deda7bc523ce4096ce87feeb2c96325ac17"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "History",
+   "fn": "versions",
+   "sha256": "9c84456e70ccaeb656d543ea1e45e7ac140893a8e63aa524a05f5b76f20e18af"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Versions",
+   "fn": "blob",
+   "sha256": "c7ce4a3b2de75fb2377587dd0684adf72712c381ce9b52198425c0e5adf8e882"
   },
   {
    "file": "crates/core/src/history.rs",
@@ -305,7 +317,7 @@
    "file": "crates/core/src/commit/history.rs",
    "owner": "Book",
    "fn": "restore_at",
-   "sha256": "2d068b7b43ebe0c79e7be1193efa7bba51b467489564016b9843c7a897e6c1b6"
+   "sha256": "34ba17803d108a4f94e577d36f114b2b5db4ac7e07e958fb007c76e009baa3fd"
   },
   {
    "file": "crates/core/src/commit/history.rs",
@@ -324,6 +336,12 @@
    "owner": "",
    "fn": "rebuilt",
    "sha256": "c40f0c54330f833fc6e52d6e8ea6a5c2a3a24916af88b0efa11001c8aec5c1d8"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "",
+   "fn": "rebuilt_all",
+   "sha256": "a37eb490cf690a99d82f899f5259274f8f0285f3f1d65ba59b583c707a2a19f4"
   },
   {
    "file": "crates/core/src/commit/draft.rs",
