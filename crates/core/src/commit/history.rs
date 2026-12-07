@@ -41,6 +41,7 @@ pub struct HistoryPoint {
     pub at: u64,
     pub kind: PointKind,
     pub changed: Vec<EntryName>,
+    pub label: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -259,6 +260,7 @@ impl Cause {
         file_before: FileHash,
         file_after: FileHash,
         changes: Vec<Change>,
+        label: Option<&str>,
     ) -> Record {
         Record {
             kind: match self {
@@ -271,8 +273,14 @@ impl Cause {
             file_after,
             changes,
             carried: Vec::new(),
+            label: label.and_then(point_label),
         }
     }
+}
+
+fn point_label(text: &str) -> Option<String> {
+    let label: String = text.trim().chars().take(MAX_NAME_CHARS).collect();
+    (!label.is_empty()).then_some(label)
 }
 
 fn not_in_history() -> Error {
@@ -317,6 +325,7 @@ impl Book {
                     .iter()
                     .map(|change| change.entry.clone())
                     .collect(),
+                label: record.label.clone(),
             })
             .collect())
     }
@@ -338,6 +347,7 @@ impl Book {
             file_after: current,
             changes: Vec::new(),
             carried: Vec::new(),
+            label: None,
         };
         let id = record.id();
         state.history.append(Vec::new(), record)?;
@@ -747,7 +757,7 @@ impl Book {
             written,
             names,
             &self.limits,
-            |changes| Cause::Save.record(rows, current, incoming_hash, changes),
+            |changes| Cause::Save.record(rows, current, incoming_hash, changes, None),
         )
         .map_err(kept_failed)?;
         state

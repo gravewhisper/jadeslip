@@ -208,6 +208,7 @@ The chapter's source XHTML is the truth. An edit splices token-trimmed changes i
 - A history version is keyed by the SHA-256 of its stored compressed body, which is copied from the ZIP as is. A save costs no recompression, and the old version that the next save keeps is the same body, so it is stored once. The same text compressed two different ways is stored twice.
 - The history record and its versions are written before the book is renamed into place, so a crash cannot lose an old version. A save that then fails leaves a record that names a file which never landed, and the list leaves it out.
 - With `Copy`, a save whose history write fails still saves and shows a warning. The history then has a gap, so points before it restore single chapters only, never the whole book. With `FromHistory` the save is refused.
+- A history record may carry a `label`, the text the caller passed to `apply_replace`, such as which Clean up rules ran or what was replaced. Core trims it to 200 characters, stores it beside the record, returns it in `HistoryPoint::label`, and leaves it out of the point's id, so a cleanup that folds points keeps each kept point's own label. A record written without one, or by an older build, reads as `None`.
 - History points mean the book as it was just before that save, so restoring the first save's point undoes that save. A named snapshot means the book as it was when it was taken.
 - A restore is itself a save in the history, so it can be restored away again.
 - A save that changed no file is not listed.

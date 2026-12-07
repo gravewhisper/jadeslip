@@ -1213,6 +1213,10 @@ impl Book {
         hit(Step::TempCreated).map_err(save_failed)?;
 
         let mut out = HashingOut::new(TempWriter(file));
+        let label = match &payload {
+            Payload::Rewrite(changes) => changes.label().map(str::to_owned),
+            Payload::Restore { .. } => None,
+        };
         let (rewritten, spine_delta, restoring) = match payload {
             Payload::Rewrite(changes) => {
                 let rewritten = rewrite(head.source(), head.zip(), changes, &self.limits, &mut out)
@@ -1237,7 +1241,8 @@ impl Book {
         let mut warnings = Vec::new();
         let timer = Instant::now();
         let (rows, file_before) = (head.rows().len(), slot.ledger.head);
-        let record = move |changes| cause.record(rows, file_before, hash, changes);
+        let label = label.as_deref();
+        let record = move |changes| cause.record(rows, file_before, hash, changes, label);
         let written = match self.original {
             Original::Copy => None,
             Original::FromHistory => {

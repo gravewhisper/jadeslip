@@ -89,6 +89,9 @@ pub(crate) trait Changes {
     fn spine_delta(&self) -> i64 {
         0
     }
+    fn label(&self) -> Option<&str> {
+        None
+    }
 }
 
 pub(crate) struct RewrittenEntry {

@@ -289,10 +289,17 @@ fn in_process_regex_replace_previews_and_applies_the_same_as_the_worker() {
             assert_eq!(shown.touched, expected.touched, "{name} {request:?}");
             let cancel = CancelToken::default();
             let applied_by_worker = by_worker
-                .apply_replace(&expected, &[], &worker_options, &cancel, &mut |_, _| {})
+                .apply_replace(
+                    &expected,
+                    &[],
+                    &worker_options,
+                    None,
+                    &cancel,
+                    &mut |_, _| {},
+                )
                 .unwrap();
             let applied = by_thread
-                .apply_replace(&shown, &[], &thread_options, &cancel, &mut |_, _| {})
+                .apply_replace(&shown, &[], &thread_options, None, &cancel, &mut |_, _| {})
                 .unwrap();
             assert_eq!(
                 applied.changes, applied_by_worker.changes,

@@ -97,7 +97,7 @@ fn prove_book(source: &Path, label: &str) {
         .map(|row| row.chapter.0)
         .collect();
     let applied = book
-        .apply_replace(&shown, &[], &options(), &cancel, &mut |_, _| {})
+        .apply_replace(&shown, &[], &options(), None, &cancel, &mut |_, _| {})
         .unwrap();
     assert_eq!(applied.changes, shown.changes, "{label}");
     let reader = book.read();
@@ -244,7 +244,7 @@ fn every_planted_term_falls_to_zero_and_the_new_one_rises_by_the_same_on_the_lar
             .unwrap();
         assert_eq!(shown.matches, planted, "term {ordinal}");
         let applied = book
-            .apply_replace(&shown, &[], &options(), &cancel, &mut |_, _| {})
+            .apply_replace(&shown, &[], &options(), None, &cancel, &mut |_, _| {})
             .unwrap();
         assert_eq!(applied.changes + shown.skipped, planted, "term {ordinal}");
         let after = book
@@ -311,7 +311,7 @@ fn huge_all_entity_chapters_stay_inside_the_byte_budget_through_apply() {
         .unwrap();
     assert_eq!(shown.changes, 8);
     let applied = book
-        .apply_replace(&shown, &[], &options(), &cancel, &mut |_, _| {})
+        .apply_replace(&shown, &[], &options(), None, &cancel, &mut |_, _| {})
         .unwrap();
     assert_eq!(applied.changes, 8);
     let high_water = book.search_high_water();

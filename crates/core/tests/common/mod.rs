@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
-use serde_json::Value;
 use jadeslip_fixtures::{CATALOG, Options, generate, generated_dir, lock_path, sha256_file};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 

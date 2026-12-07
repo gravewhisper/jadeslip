@@ -74,6 +74,7 @@ fn apply(
         shown,
         exclude,
         &options(),
+        None,
         &CancelToken::default(),
         &mut |_, _| {},
     )
@@ -202,10 +203,14 @@ fn a_chapter_going_past_its_deadline_during_apply_aborts_the_whole_save() {
         })),
         ..options()
     };
-    let attempt =
-        opened
-            .book
-            .apply_replace(&shown, &[], &slow, &CancelToken::default(), &mut |_, _| {});
+    let attempt = opened.book.apply_replace(
+        &shown,
+        &[],
+        &slow,
+        None,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    );
     assert!(
         matches!(attempt, Err(Error::Limit(_))),
         "{:?}",
@@ -224,10 +229,14 @@ fn no_worker_means_a_readable_refusal_and_nothing_written() {
         regex: None,
         ..options()
     };
-    let attempt =
-        opened
-            .book
-            .apply_replace(&shown, &[], &none, &CancelToken::default(), &mut |_, _| {});
+    let attempt = opened.book.apply_replace(
+        &shown,
+        &[],
+        &none,
+        None,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    );
     assert!(matches!(attempt, Err(Error::Book(_))));
     assert_eq!(fs::read(&opened.path).unwrap(), before);
 }
@@ -265,7 +274,7 @@ fn many_large_expansions_keep_their_frames_under_the_limit() {
     assert_eq!((shown.limited, shown.changes), (0, 300));
     opened
         .book
-        .apply_replace(&shown, &[], &patient, &cancel, &mut |_, _| {})
+        .apply_replace(&shown, &[], &patient, None, &cancel, &mut |_, _| {})
         .unwrap();
     assert_eq!(text(&opened.book, 0).matches('z').count(), 300);
 }

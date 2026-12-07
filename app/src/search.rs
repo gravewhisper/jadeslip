@@ -529,6 +529,7 @@ fn apply_now(
         &finished.preview,
         exclude,
         &options(),
+        None,
         &run.cancel,
         &mut |done, total| {
             run.update(|status| {

@@ -55,6 +55,7 @@ fn record(entry: &str, before: Option<&Packed>, from: u8, to: u8) -> Record {
             before: before.map(BlobKey::of),
         }],
         carried: Vec::new(),
+        label: None,
     }
 }
 
@@ -262,6 +263,19 @@ fn a_record_without_carried_versions_is_written_as_before() {
 }
 
 #[test]
+fn a_label_is_kept_and_a_record_without_one_reads_as_before() {
+    let one = packed("one");
+    let plain = record("a.xhtml", Some(&one), 1, 2);
+    assert!(!String::from_utf8_lossy(&plain.to_bytes()).contains("label"));
+    let labelled = Record {
+        label: Some("Clean up: chapter titles".to_owned()),
+        ..plain.clone()
+    };
+    assert_eq!(Record::parse(&labelled.to_bytes()).unwrap(), labelled);
+    assert_eq!(labelled.id(), plain.id());
+}
+
+#[test]
 fn a_log_replaced_under_an_open_history_is_read_afresh() {
     let scratch = Scratch::new("replaced");
     let small = packed("small");
@@ -331,6 +345,7 @@ fn point(
             })
             .collect(),
         carried: Vec::new(),
+        label: None,
     }
 }
 
@@ -1364,6 +1379,7 @@ fn simulate(ops: &[Op], long: bool) -> Simulated {
                     file_after: after,
                     changes,
                     carried: Vec::new(),
+                    label: None,
                 },
             )
         };
@@ -1385,6 +1401,7 @@ fn simulate(ops: &[Op], long: bool) -> Simulated {
                     file_after: current,
                     changes: Vec::new(),
                     carried: Vec::new(),
+                    label: None,
                 },
             )),
             Op::Restore(to, entries) => {

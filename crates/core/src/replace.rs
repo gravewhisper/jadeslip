@@ -306,6 +306,7 @@ impl Book {
         preview: &ReplacePreview,
         exclude: &[ReplaceExclusion],
         options: &SearchOptions,
+        label: Option<&str>,
         cancel: &CancelToken,
         progress: &mut dyn FnMut(u32, u32),
     ) -> Result<AppliedReplace, Error> {
@@ -343,6 +344,7 @@ impl Book {
         let labels = plan.labels()?;
         let mut changes = ApplyChanges {
             line: &line,
+            point_label: label,
             labels,
             positions: plan.positions(),
             last: plan.worklist.len() - 1,
@@ -929,6 +931,7 @@ impl Pipeline {
 
 struct ApplyChanges<'a> {
     line: &'a Pipeline,
+    point_label: Option<&'a str>,
     labels: HashMap<EntryName, NewEntry>,
     positions: HashMap<EntryName, usize>,
     last: usize,
@@ -986,6 +989,10 @@ impl ApplyChanges<'_> {
 }
 
 impl Changes for ApplyChanges<'_> {
+    fn label(&self) -> Option<&str> {
+        self.point_label
+    }
+
     fn take(&mut self, entry: &ZipEntry) -> Result<EntryFate, Error> {
         if self.cancel.is_cancelled() {
             self.line.stop();

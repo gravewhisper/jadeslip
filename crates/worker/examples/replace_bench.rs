@@ -226,7 +226,7 @@ fn bench(source: &Path, label: &str, root: &Path) {
             let cpu_before = cpu_ms();
             let started = Instant::now();
             let applied = book
-                .apply_replace(&shown, &[], &opts, &cancel, &mut |_, _| {})
+                .apply_replace(&shown, &[], &opts, None, &cancel, &mut |_, _| {})
                 .unwrap();
             result.apply.push(ms(started.elapsed()));
             result.cpu.push(cpu_ms() - cpu_before);
@@ -274,7 +274,7 @@ fn bench(source: &Path, label: &str, root: &Path) {
             )
             .unwrap();
         let started = Instant::now();
-        book.apply_replace(&shown, &[], &single, &cancel, &mut |_, _| {})
+        book.apply_replace(&shown, &[], &single, None, &cancel, &mut |_, _| {})
             .unwrap();
         result.one_thread = ms(started.elapsed());
     }

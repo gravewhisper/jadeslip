@@ -133,6 +133,7 @@ pub(crate) struct Record {
     pub(crate) file_after: FileHash,
     pub(crate) changes: Vec<Change>,
     pub(crate) carried: Vec<Change>,
+    pub(crate) label: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,6 +154,8 @@ struct StoredRecord {
     changes: Vec<StoredChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     carried: Vec<StoredChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
 }
 
 fn stored(changes: &[Change]) -> Vec<StoredChange> {
@@ -190,6 +193,7 @@ impl Record {
             file_after: hex(&self.file_after),
             changes: stored(&self.changes),
             carried: stored(&self.carried),
+            label: self.label.clone(),
         };
         serde_json::to_vec(&stored).unwrap_or_default()
     }
@@ -204,6 +208,7 @@ impl Record {
             file_after: parse_hex(&stored.file_after)?,
             changes: parsed(stored.changes)?,
             carried: parsed(stored.carried)?,
+            label: stored.label,
         })
     }
 

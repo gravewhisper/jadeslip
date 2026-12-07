@@ -119,6 +119,7 @@ fn apply(book: &Book, preview: &ReplacePreview, exclude: &[ReplaceExclusion]) ->
         preview,
         exclude,
         &options(),
+        None,
         &CancelToken::default(),
         &mut |_, _| {},
     )
@@ -187,6 +188,27 @@ fn a_literal_replace_counts_and_changes_only_the_matched_bytes() {
     );
     assert_eq!(count_of(&book, "word"), 0);
     assert_eq!(count_of(&book, "term"), 3);
+}
+
+#[test]
+fn a_replace_names_its_history_point_with_the_label_it_was_given() {
+    let (_place, book) = Place::tiny("label", &["<p>one word</p>", "<p>a word</p>"]);
+    let shown = preview(&book, &plain("word", "term"));
+    book.apply_replace(
+        &shown,
+        &[],
+        &options(),
+        Some("  Replaced word with term  "),
+        &CancelToken::default(),
+        &mut |_, _| {},
+    )
+    .unwrap();
+    let shown = preview(&book, &plain("term", "name"));
+    apply(&book, &shown, &[]);
+    let points = book.history().unwrap();
+    assert_eq!(points.len(), 2);
+    assert_eq!(points[0].label, None);
+    assert_eq!(points[1].label.as_deref(), Some("Replaced word with term"));
 }
 
 #[test]
@@ -481,6 +503,7 @@ fn a_stale_preview_is_refused_after_any_save_and_nothing_is_written() {
         &shown,
         &[],
         &options(),
+        None,
         &CancelToken::default(),
         &mut |_, _| {},
     );
@@ -528,6 +551,7 @@ fn an_injected_failure_at_every_commit_step_leaves_the_file_unchanged() {
             &shown,
             &[],
             &options(),
+            None,
             &CancelToken::default(),
             &mut |_, _| {},
         );
@@ -554,7 +578,7 @@ fn cancel_stops_apply_with_nothing_written_and_no_temp_left() {
     assert!(shown.changes > 0);
     let cancel = CancelToken::default();
     let stopping = cancel.clone();
-    let attempt = book.apply_replace(&shown, &[], &options(), &cancel, &mut |done, _| {
+    let attempt = book.apply_replace(&shown, &[], &options(), None, &cancel, &mut |done, _| {
         if done == 0 {
             stopping.cancel();
         }
@@ -1021,7 +1045,14 @@ fn report_all_chapters_replace() {
     let cpu_before = cpu_ms();
     let started = Instant::now();
     let applied = book
-        .apply_replace(&found, &[], &timed, &CancelToken::default(), &mut |_, _| {})
+        .apply_replace(
+            &found,
+            &[],
+            &timed,
+            None,
+            &CancelToken::default(),
+            &mut |_, _| {},
+        )
         .unwrap();
     let total = started.elapsed();
     let cpu = cpu_ms() - cpu_before;
@@ -1349,6 +1380,7 @@ fn a_title_fix_that_changed_since_its_preview_saves_nothing() {
         &shown,
         &[],
         &options(),
+        None,
         &CancelToken::default(),
         &mut |_, _| {},
     );
@@ -1367,6 +1399,7 @@ fn a_clean_that_changed_since_its_preview_saves_nothing() {
         &shown,
         &[],
         &options(),
+        None,
         &CancelToken::default(),
         &mut |_, _| {},
     );

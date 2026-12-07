@@ -1124,6 +1124,7 @@ fn a_replace_preview_goes_stale_after_an_op() {
             &preview,
             &[],
             &search_options(),
+            None,
             &CancelToken::default(),
             &mut |_, _| {},
         )
