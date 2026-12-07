@@ -1,5 +1,5 @@
 {
- "sync_commit": "8cd6d5105183ac566b7e1723396c42d675d60f41",
+ "sync_commit": "a8639e4f4c9e902fa35c80096e1d29d370a2e9c6",
  "items": [
   {
    "file": "crates/core/src/history.rs",
@@ -41,25 +41,25 @@
    "file": "crates/core/src/history.rs",
    "owner": "History",
    "fn": "blob",
-   "sha256": "7ffe979e5edbf6a12d00483ffd88c98761a7c26158cda2a844306f93c1a13e15"
+   "sha256": "1d9c12d1d647768a106427b10e88110874b35e849f35a6053f2d2e57cf99ab18"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "History",
    "fn": "stored",
-   "sha256": "5ff1bd4bc0997a872fe854be1a4cce8feeadccb89cd21f4a307600c9f6d946a3"
+   "sha256": "d3d93e8669308323c36c2feeadc21dd33365876175ae02ee1d7bef38525d8046"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "History",
-   "fn": "text_from",
-   "sha256": "1b5862ddf2272f523cc189a2a6ead263c04994e37fb89dabfe011ba0ad834ef6"
+   "fn": "text",
+   "sha256": "4f7102329273d7188afb6e84da3f72b21ce4dc03f6761da2e04bf96e08b9df5b"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "History",
    "fn": "readable",
-   "sha256": "96d29bb834954c4f1ce2c0e48fc056b663b4f399b2a3d0413bad842558ca857e"
+   "sha256": "1d5575f321ab2d71afdc3bd5b056080f5d6477482b1d613d5f7f43b3db9674ae"
   },
   {
    "file": "crates/core/src/history.rs",
@@ -71,25 +71,73 @@
    "file": "crates/core/src/history.rs",
    "owner": "",
    "fn": "text_within",
-   "sha256": "00b92a2cc5b88bf8766e09ae173d49d21fff50bfef031e4b7b4a80160ab0bede"
+   "sha256": "33912285bb961cabafa40a2220c1dce0002a3d795abd9db8a15263892998050e"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "",
    "fn": "read_key",
-   "sha256": "08502a601ec37efab34e9400550d62a038a41c09f53220c9746a7e02faac3d6c"
+   "sha256": "9e42333d8b85d77f0274236ae18be9e9fd086eabca75f4b289229af43aa82a1f"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "",
    "fn": "read_copy",
-   "sha256": "26e9f3b88d0848f18aa464303fd23430be30e4c747da17de73012496005025d4"
+   "sha256": "3ab3d74cc650235ba067c79209232a535867a4fede8af2403ed92ec654797b7f"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "",
    "fn": "pick",
-   "sha256": "ae939382bf06a4dacb807255cca4261e0ac9ecc45d383e80aec2366bc46f35d4"
+   "sha256": "8b19ec1891adb9c8f05cb3f2bbcd75c12af647f89d4889cd89bc2a07e23a5728"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Lookup",
+   "fn": "near",
+   "sha256": "57d1feeed0111813a5472ea73244309e7d1a609a93d198c01a7f34406e84859c"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Lookup",
+   "fn": "far",
+   "sha256": "6830b8cbd547e328c634a0e5b79a9a0bfd4f1de7a52d7617e821158b3de2381d"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Tip",
+   "fn": "key",
+   "sha256": "dffc01bbeee8669748ec6ac1a276567fa54583db4977e6620b294816de64ec10"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Tip",
+   "fn": "text",
+   "sha256": "017ec3fccde56fe6c0e6a51f5c44e284d16fa9e86cd2e7038e4de311fbc6b987"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Tip",
+   "fn": "anywhere",
+   "sha256": "1d45aa4e9319b1a9acc672a7f4f55434ab6fa8dff42ba888c2ff0e60590dbf42"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Frame",
+   "fn": "against",
+   "sha256": "d2e9fcf32a8033141327e52176a6a3e5fdbe27a1c585d5d5479f8c81d0589e2a"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "Frame",
+   "fn": "may_reuse",
+   "sha256": "052ef422b17e0b910e7cb17bcd71b071f724ec08fc9817b091a065e2281370ff"
+  },
+  {
+   "file": "crates/core/src/history.rs",
+   "owner": "History",
+   "fn": "finish_aside",
+   "sha256": "96d904c0300c583f43a4adaec8e12710db8a53445cdbea20fa505a20c3ad3f9f"
   },
   {
    "file": "crates/core/src/history.rs",
@@ -119,13 +167,13 @@
    "file": "crates/core/src/history.rs",
    "owner": "History",
    "fn": "append",
-   "sha256": "a762abcc0f8ae68039ec4e36bcd8c61ff4c56469c9f3ec3ed428c4135084774e"
+   "sha256": "4ca2db0be94c2edc531db6db9ac499e21849e9902d8ac9407cfbc5f39f838606"
   },
   {
    "file": "crates/core/src/history.rs",
    "owner": "History",
    "fn": "stage",
-   "sha256": "252dbf676e849190489d3f305b5da2afca8a371a7c77c8fb051cef396cdc9fbb"
+   "sha256": "5d10b465ba3d09ae2f78697fdb86b75e21b21021a9103f8dea9f91c497813f28"
   },
   {
    "file": "crates/core/src/history.rs",
@@ -179,7 +227,31 @@
    "file": "crates/core/src/commit/history.rs",
    "owner": "",
    "fn": "start",
-   "sha256": "6f7f9cbccc9460e8d1fceaf6f966cca6cba11fe4c80e9a0f883fd1221b923bb2"
+   "sha256": "ccaaf4707c5632522e87cdefce7f2f2bb78c7dc28aaad55d700d6b95ff486601"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "",
+   "fn": "frames_of",
+   "sha256": "c3ddfadc45c9a6144f9cf4830a989f21246f5f051beb79597d2bcdd66f7e651f"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "",
+   "fn": "against_written",
+   "sha256": "1f19ff74b43121051ba9637b9c0f3c17ba8de02fdc05975a36c1f9b903ed26c5"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "Book",
+   "fn": "replace_with",
+   "sha256": "4531e68f551f78e81dfcaf4679deeb77d34117a8fd45863b65c006477061aefd"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "Book",
+   "fn": "keep_outgoing",
+   "sha256": "da989af631293910e66ed6113ec887e1888834a0e77671c84a3e5f42f9d63d59"
   },
   {
    "file": "crates/core/src/commit/history.rs",
@@ -203,7 +275,7 @@
    "file": "crates/core/src/commit/history.rs",
    "owner": "Cause",
    "fn": "record",
-   "sha256": "fa1bdb8b35bbc409bff74ea69cbc14f0e899b05d604f692767c53e40065f8c64"
+   "sha256": "4c51bc72eb1804356a2feb86304f61be6bbb3cdf4bc9ce0ea2c442300b9bb673"
   },
   {
    "file": "crates/core/src/commit/history.rs",
@@ -215,19 +287,43 @@
    "file": "crates/core/src/commit/history.rs",
    "owner": "Book",
    "fn": "history",
-   "sha256": "a7d7141cd7978f5941ad373ebf29525291709dceec19c879fb35ea9fffccb2b0"
+   "sha256": "4dd60e968fc5f16c54db5fc1122bcd44bb87ed25cdd3e903fdfad30a2b18f63e"
   },
   {
    "file": "crates/core/src/commit/history.rs",
    "owner": "Book",
    "fn": "take_snapshot",
-   "sha256": "8097957d7a31fe882e9a249485d90ac47d6f02b9369345b01f347831a4c5b189"
+   "sha256": "bf9ac783c842384b4eec2ef4cae1fd4decd9ae79a1839113dc94a013348b2859"
   },
   {
    "file": "crates/core/src/commit/history.rs",
    "owner": "Book",
    "fn": "restore_point",
-   "sha256": "e619d7eabe64f7518ada36deadb17b213863385667d3ed6e3f0516e3b33f8c3f"
+   "sha256": "22942750784eca7e5e300ca3665ac6e521e1d7500ec7546440c7e969ffbb2e25"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "Book",
+   "fn": "restore_at",
+   "sha256": "2d068b7b43ebe0c79e7be1193efa7bba51b467489564016b9843c7a897e6c1b6"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "Book",
+   "fn": "revert_from_history",
+   "sha256": "c736500835f915b80cd431c7c803f5805ec3aea5775085520953fb3e1d4b93bf"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "Book",
+   "fn": "oldest",
+   "sha256": "f6bf5bac34c47f99ef1d883e30cd9d8758949b926347bfec74ddb912b6ea7b4a"
+  },
+  {
+   "file": "crates/core/src/commit/history.rs",
+   "owner": "",
+   "fn": "rebuilt",
+   "sha256": "c40f0c54330f833fc6e52d6e8ea6a5c2a3a24916af88b0efa11001c8aec5c1d8"
   },
   {
    "file": "crates/core/src/commit/draft.rs",
@@ -239,7 +335,7 @@
    "file": "crates/core/src/commit.rs",
    "owner": "Book",
    "fn": "open_with",
-   "sha256": "71bf99688a772d96d09d1a9b15ad30a7bcb0466d871672f00769fe2f6ecfc186"
+   "sha256": "11b735511aa581fb46e7182b970347a72002043f822736872aad208bd1b58ee4"
   },
   {
    "file": "crates/core/src/commit.rs",
@@ -251,13 +347,13 @@
    "file": "crates/core/src/commit.rs",
    "owner": "Book",
    "fn": "ensure_slot",
-   "sha256": "55c69a68c05a740fffa674c8868b2438fa974d1a22cdad53b06736560676312e"
+   "sha256": "0ba2e18136affcc5585fb5180468d1187bd0e82d4797f949ff370248b5c451c9"
   },
   {
    "file": "crates/core/src/commit.rs",
    "owner": "Book",
    "fn": "commit",
-   "sha256": "a8acb44cb4497bb8685a0ba3dde63608859c25c2dc5aee7719baf6b300409945"
+   "sha256": "ce8b2fa6a346a0d57900f394eb3f23a1832d1cd2a3dee416fb4ba7986406c8f6"
   },
   {
    "file": "crates/core/src/backup.rs",
@@ -269,7 +365,7 @@
    "file": "crates/core/src/backup.rs",
    "owner": "BookData",
    "fn": "find_valid",
-   "sha256": "03eac03e4b0c9e143528650db22eaa62cd37a3f7bd94e1662746a807e9ee1a6e"
+   "sha256": "8a2a41cfa5c7b1e2a708ddad413ed75277af2bcb2c6cc56f1521446f189cb705"
   },
   {
    "file": "crates/core/src/history/prune.rs",
@@ -281,31 +377,31 @@
    "file": "crates/core/src/history/prune.rs",
    "owner": "",
    "fn": "plan",
-   "sha256": "70674d88dd8054b8cbad3df67166d0c48ebecaf8d964aad403edc2d037921609"
+   "sha256": "cfe5436bc7ba0566b963b7c5baaa69ffc2822867d4fe2cebab0629ef78903091"
   },
   {
    "file": "crates/core/src/history/prune.rs",
    "owner": "",
    "fn": "links",
-   "sha256": "2d74fb11902d25423df6d9f8ee7c8c9517f7f5c5336b25825e348125e824998f"
+   "sha256": "e715cc812eb33145541c51facc37fb3dbf50b1781ae6689ab887e6f875458777"
   },
   {
    "file": "crates/core/src/history/prune.rs",
    "owner": "",
    "fn": "limit_chains",
-   "sha256": "3fdb47d01045ca0a866a19f3243a7b27f1b20d467091da4b624f5e48f075c92f"
+   "sha256": "5537fe7e88c0e78e04cfc5693d58a6561b3541e622632195808bdb45d1e7f7e9"
   },
   {
    "file": "crates/core/src/history/prune.rs",
    "owner": "Newest",
    "fn": "read",
-   "sha256": "fa2f4f509684138640893b040b0b5d912bc501072f5164bcd75e7851963ad8ab"
+   "sha256": "7bbbf5e48a9b8703eeb5ca613f5e0409884158e286e0941f3cb3f3eb9485e619"
   },
   {
    "file": "crates/core/src/history/prune.rs",
    "owner": "Plan",
    "fn": "compact",
-   "sha256": "77543318cda20eae390278349dff498fe56d59e96b12e9e311a276fc5a4ffe7a"
+   "sha256": "be4488e12c5c2cc15ac117d01f009050c9ebcf658cfd8b0d54bb448a1e661b4e"
   },
   {
    "file": "crates/core/src/history/prune.rs",
@@ -317,31 +413,31 @@
    "file": "crates/core/src/history/prune.rs",
    "owner": "Plan",
    "fn": "verify",
-   "sha256": "16bfd6c17f41c5959b7553c5b1b4c433ab1c608cf791950a965f9d18aa355d11"
+   "sha256": "20cd5ca4db436d69e6fde19ae3df0a2081efb59165b4fc68e6fbf224aedfb11b"
   },
   {
    "file": "crates/core/src/history/prune.rs",
    "owner": "History",
    "fn": "replace_with",
-   "sha256": "7192601ca97af897d09e0124103b83d35b090155884a7b1d406db55902cd298b"
+   "sha256": "45f380ad38475f2868e9ccce6b02d4016facd4fd58358eaabfdda719a5c9e8c7"
   },
   {
    "file": "crates/core/src/history/prune.rs",
    "owner": "History",
    "fn": "prune",
-   "sha256": "215cc13b2be6fb05938c14770ef6fe27cfe6a48003ef38a76f137d3a7bb35d28"
+   "sha256": "be6a7457c6425033a9ef836689ea9d0b0cc20b9f5c6e3f7113cf3d82d31d255f"
   },
   {
    "file": "crates/core/src/commit/history.rs",
    "owner": "Book",
    "fn": "prune_history",
-   "sha256": "7b794407397e58caed9a99074d17c70d8d2169b28fb00e2c1d2b877783cd2a88"
+   "sha256": "5cc20d08d8bf23363ba07ce2f966a063916b58d1a418f3aa1e92816781f85346"
   },
   {
    "file": "crates/core/src/storage.rs",
    "owner": "",
    "fn": "prune_closed",
-   "sha256": "cc5d4b5369c75e210a55f071dc913460615efb68cabb93d3ecf92bf14659b3e9"
+   "sha256": "0e3335e7cfe4f2b474e030747c3b1bdd8559d60af059015fa32f92c5ea72d6d9"
   }
  ]
 }

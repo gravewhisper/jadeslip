@@ -128,7 +128,7 @@ The phone's mode has its own mutants, each caught by `Restorable`:
 
 ## Coverage
 
-The model was last confirmed against the code at **commit `8cd6d51`** (2026-12-06). `coverage.json` stores a hash of each covered function body at that commit. `run.sh drift` names each function whose text has changed since.
+The model was last confirmed against the code at **commit `a8639e4`** (2026-12-08). `coverage.json` stores a hash of each covered function body at that commit. `run.sh drift` names each function whose text has changed since.
 
 | Model action or operator | Code |
 |---|---|
