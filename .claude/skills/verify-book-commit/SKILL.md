@@ -80,12 +80,12 @@ Still open, kept as `findings/external-write-between-recheck-and-rename` (must k
 
 ## Coverage
 
-The model was last confirmed against the code at **commit `a8639e4`** (2026-12-08). `coverage.json` stores a hash of each covered function body as it was at that commit. `run.sh drift` names each function whose text has changed since.
+The model was last confirmed against the code at **commit `52f1672`** (2026-12-08). `coverage.json` stores a hash of each covered function body as it was at that commit. `run.sh drift` names each function whose text has changed since.
 
 | Model action | Code |
 |---|---|
 | `OpenBook`, `OpenRecover` | `Book::open_with`, which reads the `FileStamp` and the content hash (`WriterState::hash`), then calls `recover` when `BookData::has_any_slot` (lock tried, error ignored); `recover_locked` fsyncs the book's folder, then `BookData::recover` |
-| `StartSave`, `StartRevert`, `TakeLock` | `Book::save_changes`, `save_chapter`, `manage`, `edit_details`, `revert` and `replace_with` taking `lock_state` and `BookData::lock`. `replace_with` is a save whose new version is another device's copy: it takes the slot with `find_valid` instead of `ensure_slot`, so it never creates one, and goes through `SetPending`, `RecheckStamp`, `RenameOverBook`, `SyncBookDir` and `Settle` in the same order |
+| `StartSave`, `StartRevert`, `TakeLock` | `Book::save_changes`, `save_chapter`, `manage`, `edit_details`, `revert` and `replace_with` taking `lock_state` and `BookData::lock`. `replace_with` is a save whose new version is another device's copy: with `Original::FromHistory` it takes the slot with `BookData::ensure`, so a book never saved gets its ledger here as on a first save (it does not call `recover_locked` first, as `ensure_slot` does); with `Original::Copy` it takes it with `find_valid`, so it never creates one; then it goes through `SetPending`, `RecheckStamp`, `RenameOverBook`, `SyncBookDir` and `Settle` in the same order |
 | `CheckUnchanged` | `Book::check_unchanged`: the same stamp (no hash), or a different stamp but the on-disk hash equals the cached `slot.ledger.head`, in which case the cached slot is dropped and `state.hash` takes the on-disk hash |
 | `ShowBackupStatus` | `Book::backup_status` → `valid_slot` → `BookData::find_valid`, which caches a slot whose in-memory ledger keeps the disk's `pending_head` |
 | `RevertSlot` | `Book::revert(WholeBook)` → `valid_slot` → `find_valid` (no recover), plus the `at_base` early return, then into `commit`. With `Original::FromHistory`, `revert_from_history` restores the oldest history point through `restore_at` instead, a save to the original's content as long as `OriginalKept` holds |

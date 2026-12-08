@@ -1,5 +1,5 @@
 {
- "sync_commit": "a8639e4f4c9e902fa35c80096e1d29d370a2e9c6",
+ "sync_commit": "52f1672ad709f8da63405e850396a8050a112f10",
  "items": [
   {
    "file": "crates/core/src/commit.rs",
@@ -41,7 +41,7 @@
    "file": "crates/core/src/commit.rs",
    "owner": "Book",
    "fn": "backup_status",
-   "sha256": "579f5b8be82305fbeb1e171aaba549ac07f508a8fc4be2e7174a00751f2106c9"
+   "sha256": "8641d918ed0e3de8760ce0540122b91eef7c32e10adc8bd7f8301e239f9578db"
   },
   {
    "file": "crates/core/src/commit.rs",
@@ -65,7 +65,7 @@
    "file": "crates/core/src/commit.rs",
    "owner": "Book",
    "fn": "commit",
-   "sha256": "ce8b2fa6a346a0d57900f394eb3f23a1832d1cd2a3dee416fb4ba7986406c8f6"
+   "sha256": "20eb4d7f42fcf872da9098afdca2961ed800b6bb1a1ec723e671e2adbd9d6f78"
   },
   {
    "file": "crates/core/src/commit.rs",
@@ -179,7 +179,7 @@
    "file": "crates/core/src/commit/history.rs",
    "owner": "Book",
    "fn": "replace_with",
-   "sha256": "4531e68f551f78e81dfcaf4679deeb77d34117a8fd45863b65c006477061aefd"
+   "sha256": "6dd939a3672eac8c795ca05a0cacf0bff32ace94efc64781d467845b0e8b441c"
   },
   {
    "file": "crates/core/src/commit/seam.rs",

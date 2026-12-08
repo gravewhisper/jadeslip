@@ -1,13 +1,14 @@
 ---- MODULE BookHistory ----
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
-CONSTANTS MaxAppends, MaxCrashes, MaxPowerCuts, MaxExternal, MaxFlushFails, TornUnsynced, MaxPrunes, MaxHolds, HistoryOnly, MaxReplaces, Mutant
+CONSTANTS MaxAppends, MaxCrashes, MaxPowerCuts, MaxExternal, MaxFlushFails, TornUnsynced, MaxPrunes, MaxHolds, HistoryOnly, MaxReplaces, MaxRot, Mutant
 
 Entries == {"a", "b"}
 Contents == [a : {1, 2}, b : {0, 1}]
 Original == [a |-> 1, b |-> 0]
 NoChanges == [e \in {} |-> 0]
-NoRec == [kind |-> "none", before |-> Original, after |-> Original, changes |-> NoChanges, carried |-> NoChanges, id |-> 0]
+NoRec == [kind |-> "none", before |-> Original, after |-> Original, changes |-> NoChanges, carried |-> NoChanges, id |-> 0, origin |-> Original]
+NoLedger == [a |-> 0, b |-> 0]
 EmptyIx == [end |-> 0, blobs |-> [k \in {} |-> 0], recs |-> <<>>]
 Bad == -1
 Garbled == -2
@@ -24,12 +25,12 @@ VARIABLES
     nextId, appends, crashes, cuts, externals, fails,
     warned, vouched, clean,
     oldLog, pending, prunes, pruned, untrusted, held, trusted,
-    replaces, foreign
+    replaces, foreign, ledger, rots
 
 vars == <<disk, bookCands, log, pc, view, idx, target, cur,
           nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean,
           oldLog, pending, prunes, pruned, untrusted, held, trusted,
-          replaces, foreign>>
+          replaces, foreign, ledger, rots>>
 
 Last(s) == s[Len(s)]
 Front(s) == SubSeq(s, 1, Len(s) - 1)
@@ -179,6 +180,29 @@ OriginalKept ==
                 /\ s.complete
                 /\ \A e \in DOMAIN s.known : s.known[e] # 0 => Readable(log, ix, s.known[e])
 
+Origin(ix) ==
+    IF Len(ix.recs) > 0 THEN Last(ix.recs).origin
+    ELSE IF Mutant = "no_ledger_fallback" THEN NoLedger
+    ELSE ledger
+
+Damaged(ix, pts) ==
+    LET start == IF Len(pts) = 0 THEN disk ELSE pts[1].rec.before
+    IN \/ Len(pts) > 0 /\ Last(pts).rec.after # disk /\ Mutant # "ignore_gap_at_end"
+       \/ \E k \in 2..Len(pts) : GapBefore(pts, k) /\ Mutant # "ignore_gap_before"
+       \/ Origin(ix) # NoLedger /\ Origin(ix) # start /\ Mutant # "no_origin"
+       \/ Mutant = "any_bad_frame" /\ \E i \in 1..Len(log) : log[i].kind = "rec" /\ ~Intact(log[i])
+
+DamageNotSilent ==
+    HistoryOnly /\ ~foreign =>
+        \A ix \in Views : LET pts == Shown(ix) IN
+            \/ Damaged(ix, pts)
+            \/ Len(pts) = 0 /\ disk = Original
+            \/ Len(pts) > 0 /\ StateAt(pts, disk, 1).before = Original /\ StateAt(pts, disk, 1).complete
+
+NoFalseDamage ==
+    HistoryOnly /\ ~foreign /\ rots = 0 =>
+        \A ix \in Views : ~Damaged(ix, Shown(ix))
+
 NoFalseGap ==
     clean =>
         \A ix \in Views : LET pts == Shown(ix) IN
@@ -246,6 +270,8 @@ Init ==
     /\ trusted = {}
     /\ replaces = 0
     /\ foreign = FALSE
+    /\ ledger = NoLedger
+    /\ rots = 0
 
 Open ==
     /\ \/ pc = "closed"
@@ -255,9 +281,13 @@ Open ==
     /\ idx' = EmptyIx
     /\ bookCands' = {disk}
     /\ trusted' = {}
-    /\ UNCHANGED <<disk, log, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, replaces, foreign>>
+    /\ UNCHANGED <<disk, log, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, replaces, foreign, ledger, rots>>
 
 SameForm(f, g) == f.kind = g.kind /\ f.base = g.base
+
+Inherit(ix, given) == IF Len(ix.recs) > 0 THEN Last(ix.recs).origin ELSE given
+
+Base == IF ledger = NoLedger THEN disk ELSE ledger
 
 Reused(lg, ix, tr, f) ==
     /\ f.key \in DOMAIN ix.blobs
@@ -290,7 +320,8 @@ Stage(c) ==
     /\ LET ix == Refresh(log, idx)
            ch == {e \in Entries : c[e] # disk[e]}
            rec == [kind |-> "save", before |-> disk, after |-> c,
-                   changes |-> [e \in ch |-> disk[e]], carried |-> NoChanges, id |-> nextId]
+                   changes |-> [e \in ch |-> disk[e]], carried |-> NoChanges, id |-> nextId,
+                   origin |-> Inherit(ix, IF Mutant = "origin_from_head" THEN disk ELSE Base)]
        IN \E pick \in Picks({disk[e] : e \in ch} \ {0}, ch, c) :
           LET fr == SaveFrames(ix, trusted, rec, ch, c, pick)
           IN /\ idx' = ix
@@ -304,9 +335,10 @@ Stage(c) ==
                    /\ pc' = "closed"
                    /\ crashes' = crashes + 1
                    /\ UNCHANGED <<target, cur>>
+    /\ ledger' = Base
     /\ nextId' = nextId + 1
     /\ appends' = appends + 1
-    /\ UNCHANGED <<disk, bookCands, view, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, view, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, rots>>
 
 Refused == HistoryOnly /\ Mutant # "warn_in_history_only"
 
@@ -329,7 +361,7 @@ SyncHistory ==
                   /\ warned' = warned \cup {cur}
                   /\ clean' = FALSE
           /\ UNCHANGED <<pending, crashes, trusted>>
-    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, vouched, oldLog, prunes, pruned, untrusted, held, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, vouched, oldLog, prunes, pruned, untrusted, held, replaces, foreign, ledger, rots>>
 
 KilledBeforeCut ==
     /\ pc = "staged"
@@ -342,7 +374,7 @@ KilledBeforeCut ==
     /\ crashes' = crashes + 1
     /\ clean' = FALSE
     /\ pc' = "closed"
-    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, view, idx, target, cur, nextId, appends, cuts, externals, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 Rename ==
     /\ pc = "synced"
@@ -352,7 +384,7 @@ Rename ==
             /\ pc' = "renamed"
        ELSE /\ pc' = "idle"
             /\ UNCHANGED <<disk, bookCands>>
-    /\ UNCHANGED <<log, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<log, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 Finish ==
     /\ pc = "renamed"
@@ -360,14 +392,15 @@ Finish ==
     /\ view' = target
     /\ pc' = "idle"
     /\ vouched' = IF cur \in warned THEN vouched ELSE vouched \cup {[id |-> cur, before |-> view]}
-    /\ UNCHANGED <<disk, log, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, log, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 Snapshot ==
     /\ pc = "idle"
     /\ view = disk
     /\ appends < MaxAppends
     /\ LET ix == Refresh(log, idx)
-           rec == [kind |-> "named", before |-> disk, after |-> disk, changes |-> NoChanges, carried |-> NoChanges, id |-> nextId]
+           rec == [kind |-> "named", before |-> disk, after |-> disk, changes |-> NoChanges, carried |-> NoChanges, id |-> nextId,
+                   origin |-> Inherit(ix, Base)]
            written == Kept(ix) \o <<RecFrame(rec)>>
        IN /\ idx' = ix
           /\ \/ /\ log' = SyncedAll(written)
@@ -384,14 +417,14 @@ Snapshot ==
                 /\ UNCHANGED <<vouched, pending>>
     /\ nextId' = nextId + 1
     /\ appends' = appends + 1
-    /\ UNCHANGED <<disk, bookCands, pc, view, target, cur, crashes, cuts, externals, oldLog, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, pc, view, target, cur, crashes, cuts, externals, oldLog, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 Crash ==
     /\ pc \in {"idle", "staged", "synced", "renamed"}
     /\ crashes < MaxCrashes
     /\ pc' = "closed"
     /\ crashes' = crashes + 1
-    /\ UNCHANGED <<disk, bookCands, log, view, idx, target, cur, nextId, appends, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, log, view, idx, target, cur, nextId, appends, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 Settle(f) ==
     CASE f.st # "ok" -> {[f EXCEPT !.dur = "ok"]}
@@ -416,14 +449,14 @@ PowerCut ==
     /\ pc' = "closed"
     /\ cuts' = cuts + 1
     /\ pending' = FALSE
-    /\ UNCHANGED <<view, idx, target, cur, nextId, appends, crashes, externals, fails, warned, vouched, clean, oldLog, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<view, idx, target, cur, nextId, appends, crashes, externals, fails, warned, vouched, clean, oldLog, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 Evict ==
     /\ \E i \in 1..Len(log), s \in {"body", "gone"} :
           /\ log[i].dur = "lost"
           /\ log[i].st = "ok"
           /\ log' = [log EXCEPT ![i].st = s]
-    /\ UNCHANGED <<disk, bookCands, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger, rots>>
 
 OutsideWrite ==
     /\ externals < MaxExternal
@@ -433,7 +466,8 @@ OutsideWrite ==
     /\ externals' = externals + 1
     /\ clean' = FALSE
     /\ foreign' = (foreign \/ HistoryOnly)
-    /\ UNCHANGED <<log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, fails, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces>>
+    /\ ledger' = NoLedger
+    /\ UNCHANGED <<log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, fails, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, rots>>
 
 Replace(d) ==
     /\ replaces < MaxReplaces
@@ -445,7 +479,8 @@ Replace(d) ==
            tr == IF pc = "idle" THEN trusted ELSE {}
            ch == {e \in Entries : d[e] # disk[e]}
            rec == [kind |-> "save", before |-> disk, after |-> d,
-                   changes |-> [e \in ch |-> disk[e]], carried |-> NoChanges, id |-> nextId]
+                   changes |-> [e \in ch |-> disk[e]], carried |-> NoChanges, id |-> nextId,
+                   origin |-> Inherit(ix, Base)]
        IN \E pick \in Picks({disk[e] : e \in ch} \ {0}, ch, d) :
           LET fr == IF Mutant = "swap_unrecorded" THEN <<>> ELSE SaveFrames(ix, tr, rec, ch, d, pick)
               written == Kept(ix) \o fr
@@ -474,7 +509,8 @@ Replace(d) ==
     /\ nextId' = nextId + 1
     /\ appends' = appends + 1
     /\ replaces' = replaces + 1
-    /\ UNCHANGED <<view, target, cur, cuts, externals, warned, clean, oldLog, prunes, pruned, untrusted, held, trusted, foreign>>
+    /\ ledger' = IF HistoryOnly /\ Mutant # "replace_no_ledger" THEN Base ELSE ledger
+    /\ UNCHANGED <<view, target, cur, cuts, externals, warned, clean, oldLog, prunes, pruned, untrusted, held, trusted, foreign, rots>>
 
 
 Verified == Mutant \notin {"fold_gaps", "fold_last", "drop_named", "drop_newest", "prune_skip_blobs", "prune_no_sync",
@@ -621,7 +657,7 @@ Prune(c) ==
                /\ trusted' = trusted \cup Written(new, 0)
     /\ bookCands' = IF Mutant = "closed_no_sync" THEN bookCands ELSE {disk}
     /\ prunes' = prunes + 1
-    /\ UNCHANGED <<disk, pc, view, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, held, replaces, foreign>>
+    /\ UNCHANGED <<disk, pc, view, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, held, replaces, foreign, ledger, rots>>
 
 Hold ==
     /\ Cardinality(held) < MaxHolds
@@ -629,7 +665,18 @@ Hold ==
     /\ view = disk
     /\ LET pts == Shown(Refresh(log, idx))
        IN \E j \in 1..Len(pts) : held' = held \cup {[id |-> pts[j].rec.id, handle |-> Handle(pts, j)]}
-    /\ UNCHANGED <<disk, bookCands, log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, trusted, replaces, foreign>>
+    /\ UNCHANGED <<disk, bookCands, log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, trusted, replaces, foreign, ledger, rots>>
+
+Rot ==
+    /\ rots < MaxRot
+    /\ \E i \in 1..Len(log) :
+          /\ log[i].kind = "rec"
+          /\ log[i].st = "ok"
+          /\ log[i].dur = "ok"
+          /\ log' = [log EXCEPT ![i].st = "body"]
+    /\ rots' = rots + 1
+    /\ clean' = FALSE
+    /\ UNCHANGED <<disk, bookCands, pc, view, idx, target, cur, nextId, appends, crashes, cuts, externals, fails, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, ledger>>
 
 Next ==
     \/ Open
@@ -644,6 +691,7 @@ Next ==
     \/ PowerCut
     \/ Evict
     \/ OutsideWrite
+    \/ Rot
     \/ \E d \in Contents : Replace(d)
     \/ \E c \in 1..(MaxAppends + 1) : Prune(c)
 
