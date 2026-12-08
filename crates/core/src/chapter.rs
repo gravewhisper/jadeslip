@@ -280,6 +280,7 @@ struct Run {
     last: u32,
     start: u32,
     end: u32,
+    text: bool,
 }
 
 struct Container {
@@ -337,7 +338,7 @@ impl LayoutWalk {
         })
     }
 
-    fn inline(&mut self, ix: u32, span: Span) {
+    fn inline(&mut self, ix: u32, span: Span, text: bool) {
         let Some(container) = self.container() else {
             return;
         };
@@ -346,6 +347,7 @@ impl LayoutWalk {
             Some(run) => {
                 run.last = ix;
                 run.end = span.end;
+                run.text |= text;
             }
             None => {
                 container.run = Some(Run {
@@ -353,6 +355,7 @@ impl LayoutWalk {
                     last: ix,
                     start: span.start,
                     end: span.end,
+                    text,
                 })
             }
         }
@@ -376,7 +379,7 @@ impl LayoutWalk {
         }
         let first = container.first_block as usize;
         if container.splittable && self.blocks.len() > first {
-            for run in &container.runs {
+            for run in container.runs.iter().filter(|run| run.text) {
                 self.push(
                     Span::new(run.start as usize, run.end as usize),
                     BlockKind::Loose,
@@ -472,7 +475,7 @@ impl BlockLayout {
                                 );
                             } else if walk.inline_open {
                                 walk.inline_open = false;
-                                walk.inline(ix, *span);
+                                walk.inline(ix, *span, false);
                             }
                         }
                     }
@@ -484,7 +487,7 @@ impl BlockLayout {
             match event {
                 Event::Text { raw, span } | Event::CData { raw, span } => {
                     if !raw.bytes().all(is_space) {
-                        walk.inline(ix, *span);
+                        walk.inline(ix, *span, true);
                     }
                 }
                 Event::Other { .. } => {}
@@ -520,7 +523,7 @@ impl BlockLayout {
                         }
                         ElementClass::Unknown => {}
                         ElementClass::Inline => {
-                            walk.inline(ix, *span);
+                            walk.inline(ix, *span, !local.eq_ignore_ascii_case("br"));
                             if !self_closed {
                                 walk.skip = 1;
                                 walk.inline_open = true;

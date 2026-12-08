@@ -98,6 +98,10 @@ fn layout_partitions_on_the_real_book_shapes() {
     assert_eq!(kinds("text<p>a</p>"), ["loose:text", "<p>a</p>"]);
     assert_eq!(kinds("a<br/>b"), ["loose:a<br/>b"]);
     assert_eq!(
+        kinds("<p>a</p><br/>\n<br/><p>b</p>"),
+        ["<p>a</p>", "<p>b</p>"]
+    );
+    assert_eq!(
         kinds("<h1>t</h1><p>a</p>\n  -notes <i>one</i>\n  -two\n<p>b</p>"),
         [
             "<h1>t</h1>",
