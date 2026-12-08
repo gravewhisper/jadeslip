@@ -1,6 +1,6 @@
 use super::{
     BlobKey, CHAIN, Form, HEAD_LEN, History, Index, Lookup, RECORD, Record, RecordIx, RecordKind,
-    TEXT, TEXT_META_LEN, Tip, frame, landed, text, text_payload,
+    TEXT, TEXT_META_LEN, Tip, delta_pays, frame, landed, text, text_payload,
 };
 use crate::commit::seam::{Step, hit, sync_dir};
 use crate::{EntryName, Error, FileHash};
@@ -221,7 +221,7 @@ impl Plan {
                     .map_or(meta.len as usize, |body| TEXT_META_LEN + body.len());
                 let payload = match (delta, full) {
                     (Some((base, body)), _)
-                        if (TEXT_META_LEN + body.len()) * 10 <= full_len * 9 =>
+                        if delta_pays(body.len(), full_len) =>
                     {
                         Some(text_payload(link.key, Some(base), &text, &body))
                     }

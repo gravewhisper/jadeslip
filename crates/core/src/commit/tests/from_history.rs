@@ -365,13 +365,11 @@ fn entries_from(bytes: &[u8]) -> Entries {
 }
 
 fn copies_in(scratch: &Scratch) -> usize {
-    fs::read_dir(scratch.data().join(format!("books/{:032x}/backups", KEY.0)))
-        .map(|dirs| {
-            dirs.filter_map(Result::ok)
-                .filter(|dir| dir.path().join("book.epub").is_file())
-                .count()
-        })
-        .unwrap_or(0)
+    scratch
+        .slot_dirs()
+        .iter()
+        .filter(|dir| dir.join("book.epub").is_file())
+        .count()
 }
 
 #[test]
@@ -442,9 +440,7 @@ fn a_damaged_version_is_named_and_nothing_is_written() {
     let target = editable_chapters(&book.read())[0].name.clone();
     edit_chapter(&book, 0, "QQQONE");
     drop(book);
-    let log = scratch
-        .data()
-        .join(format!("books/{:032x}/history/log", KEY.0));
+    let log = history_log(&scratch);
     let mut bytes = fs::read(&log).unwrap();
     assert_eq!(&bytes[..4], b"JSH1");
     bytes[20] ^= 0xff;
@@ -481,9 +477,7 @@ fn a_damaged_version_among_thousands_is_named_and_nothing_is_written() {
     let book = scratch.open();
     retitle_every_chapter(&book, "QQQALL");
     drop(book);
-    let log = scratch
-        .data()
-        .join(format!("books/{:032x}/history/log", KEY.0));
+    let log = history_log(&scratch);
     let mut bytes = fs::read(&log).unwrap();
     let middle = bytes.len() / 2;
     bytes[middle] ^= 0xff;
@@ -506,11 +500,11 @@ fn record_frames(scratch: &Scratch) -> Vec<usize> {
     let mut at = 0;
     let mut records = Vec::new();
     while at + 13 <= bytes.len() {
-        let len = u32::from_le_bytes(bytes[at + 5..at + 9].try_into().unwrap()) as usize;
-        if bytes[at + 4] == 2 {
-            records.push(at + 13);
+        let (kind, body, len) = frame_at(&bytes, at);
+        if kind == 2 {
+            records.push(body);
         }
-        at += 13 + len;
+        at = body + len;
     }
     records
 }

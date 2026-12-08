@@ -574,6 +574,13 @@ impl Book {
         Ok(slot.insert(self.data.ensure(&self.path, current)?))
     }
 
+    fn unchanged_since(&self, hash: FileHash, stamp: FileStamp) -> bool {
+        File::open(&self.path)
+            .and_then(|file| hash_of(&file))
+            .is_ok_and(|on_disk| on_disk == hash)
+            && fs::metadata(&self.path).is_ok_and(|meta| FileStamp::of(&meta) == stamp)
+    }
+
     fn valid_slot<'s>(
         &self,
         slot: &'s mut Option<Slot>,
@@ -1149,15 +1156,9 @@ impl Book {
         phases.ledger_pending = timer.elapsed();
         let replaced = pending.and(recorded).and_then(|()| {
             let timer = Instant::now();
-            let unchanged = File::open(&self.path)
-                .and_then(|file| hash_of(&file))
-                .is_ok_and(|on_disk| on_disk == seen);
+            let unchanged = self.unchanged_since(seen, stamp);
             phases.recheck = timer.elapsed();
             if !unchanged {
-                return Err(Error::ChangedOnDisk);
-            }
-            let on_disk = fs::metadata(&self.path).map_err(|_| Error::ChangedOnDisk)?;
-            if FileStamp::of(&on_disk) != stamp {
                 return Err(Error::ChangedOnDisk);
             }
             hit(Step::StampRechecked).map_err(save_failed)?;

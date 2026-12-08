@@ -629,7 +629,7 @@ impl Frame {
         let Some(body) = text::squeeze(text, Some(base_text)) else {
             return whole;
         };
-        if (TEXT_META_LEN + body.len()) * 10 > whole.payload.len() * 9 {
+        if !delta_pays(body.len(), whole.payload.len()) {
             return whole;
         }
         Frame {
@@ -691,6 +691,10 @@ fn blob_payload(key: BlobKey, packed: &Packed) -> Vec<u8> {
     payload.extend_from_slice(&packed.inflated.to_le_bytes());
     payload.extend_from_slice(&packed.body);
     payload
+}
+
+pub(crate) fn delta_pays(delta_body: usize, whole: usize) -> bool {
+    (TEXT_META_LEN + delta_body) * 10 <= whole * 9
 }
 
 pub(crate) fn origin_of(records: &[Record]) -> Option<FileHash> {
@@ -757,9 +761,8 @@ impl History {
     }
 
     fn stored(&mut self, key: &BlobKey, lookup: Lookup) -> Result<Stored, Error> {
-        let file = File::open(&self.log).map_err(|_| damaged())?;
-        let index = self.refresh_from(&file).map_err(|_| damaged())?;
-        text_within(&file, index, key, lookup).ok_or_else(damaged)
+        let versions = self.versions().map_err(|_| damaged())?;
+        text_within(&versions.file, versions.index, key, lookup).ok_or_else(damaged)
     }
 
     pub(crate) fn versions(&mut self) -> io::Result<Versions<'_>> {
@@ -823,24 +826,20 @@ impl History {
     }
 
     pub(crate) fn stage(&mut self, frames: Vec<Frame>, mut record: Record) -> io::Result<Staged> {
-        let trusted = std::mem::take(&mut self.trusted);
-        let found = self.refresh().map(|index| {
-            if !index.records.is_empty() {
-                record.origin = origin_of(&index.records);
-            }
-            let reusable: HashSet<BlobKey> = frames
-                .iter()
-                .filter(|frame| {
-                    let newest = index.blobs.get(&frame.key).and_then(|copies| copies.last());
-                    trusted.contains(&frame.key)
-                        && newest.is_some_and(|newest| frame.may_reuse(newest))
-                })
-                .map(|frame| frame.key)
-                .collect();
-            (index.end, reusable)
-        });
-        self.trusted = trusted;
-        let (end, reusable) = found?;
+        let index = self.refresh()?;
+        if !index.records.is_empty() {
+            record.origin = origin_of(&index.records);
+        }
+        let end = index.end;
+        let mut reusable: HashSet<BlobKey> = frames
+            .iter()
+            .filter(|frame| {
+                let newest = index.blobs.get(&frame.key).and_then(|copies| copies.last());
+                newest.is_some_and(|newest| frame.may_reuse(newest))
+            })
+            .map(|frame| frame.key)
+            .collect();
+        reusable.retain(|key| self.trusted.contains(key));
         let mut out = Vec::new();
         let mut keys = HashSet::new();
         for kept in &frames {

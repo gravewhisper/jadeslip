@@ -252,13 +252,13 @@ impl Cause {
             file_after,
             changes,
             carried: Vec::new(),
-            label: label.and_then(point_label),
+            label: label.and_then(trimmed_name),
             origin: Some(origin),
         }
     }
 }
 
-fn point_label(text: &str) -> Option<String> {
+fn trimmed_name(text: &str) -> Option<String> {
     let label: String = text.trim().chars().take(MAX_NAME_CHARS).collect();
     (!label.is_empty()).then_some(label)
 }
@@ -311,10 +311,9 @@ impl Book {
     }
 
     pub fn take_snapshot(&self, name: &str) -> Result<PointId, Error> {
-        let name: String = name.trim().chars().take(MAX_NAME_CHARS).collect();
-        if name.is_empty() {
+        let Some(name) = trimmed_name(name) else {
             return Err(Error::NotEditable("Give the snapshot a name.".to_owned()));
-        }
+        };
         let mut state = self.lock_state();
         let _lock = self.data.lock()?;
         self.check_unchanged(&mut state)?;
@@ -409,15 +408,8 @@ fn entry_damaged(entry: &EntryName) -> Error {
     ))
 }
 
-fn rebuilt(
-    history: &mut History,
-    key: &BlobKey,
-    lookup: Lookup,
-    entry: &EntryName,
-) -> Result<Packed, Error> {
-    let packed = history
-        .blob(key, lookup)
-        .map_err(|_| entry_damaged(entry))?;
+fn checked(packed: Option<Packed>, entry: &EntryName) -> Result<Packed, Error> {
+    let packed = packed.ok_or_else(|| entry_damaged(entry))?;
     packed
         .clone()
         .unpack(entry.as_str())
@@ -439,13 +431,8 @@ fn rebuilt_all(
             .map(|&(entry, key)| {
                 let packed = versions
                     .as_ref()
-                    .and_then(|versions| versions.blob(key, Lookup::at(Some(&tip), entry)))
-                    .ok_or_else(|| entry_damaged(entry))?;
-                packed
-                    .clone()
-                    .unpack(entry.as_str())
-                    .map_err(|_| entry_damaged(entry))?;
-                Ok(packed)
+                    .and_then(|versions| versions.blob(key, Lookup::at(Some(&tip), entry)));
+                checked(packed, entry)
             })
             .collect()
     };
@@ -593,10 +580,11 @@ impl Book {
                 let Some(key) = key else {
                     return Ok(CommitReport::nothing_to_do());
                 };
-                let packed = rebuilt(
-                    &mut state.history,
-                    &key,
-                    Lookup::at(Some(&tip), &name),
+                let packed = checked(
+                    state
+                        .history
+                        .blob(&key, Lookup::at(Some(&tip), &name))
+                        .ok(),
                     &name,
                 )?;
                 if same_as(Some(now), packed.crc32, packed.inflated) {
@@ -644,11 +632,7 @@ impl Book {
         }
         slot.set_pending(incoming_hash).map_err(not_placed)?;
         let placed = hit(Step::OutgoingKept).map_err(not_placed).and_then(|()| {
-            let unchanged = File::open(&self.path)
-                .and_then(|file| hash_of(&file))
-                .is_ok_and(|on_disk| on_disk == current)
-                && fs::metadata(&self.path).is_ok_and(|meta| FileStamp::of(&meta) == stamp);
-            if !unchanged {
+            if !self.unchanged_since(current, stamp) {
                 return Err(Error::ChangedOnDisk);
             }
             fs::rename(incoming, &self.path).map_err(not_placed)

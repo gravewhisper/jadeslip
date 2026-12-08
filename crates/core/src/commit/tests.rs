@@ -1991,9 +1991,7 @@ fn a_save_that_fails_after_its_history_write_leaves_no_point() {
 }
 
 fn history_log(scratch: &Scratch) -> PathBuf {
-    scratch
-        .data()
-        .join(format!("books/{:032x}/history/log", KEY.0))
+    history_log_in(&scratch.data())
 }
 
 fn history_len(scratch: &Scratch) -> u64 {
@@ -2006,13 +2004,16 @@ enum Loss {
     BlobBodies,
 }
 
+fn frame_at(bytes: &[u8], at: usize) -> (u8, usize, usize) {
+    let len = u32::from_le_bytes(bytes[at + 5..at + 9].try_into().unwrap()) as usize;
+    (bytes[at + 4], at + 13, len)
+}
+
 fn lose_history(scratch: &Scratch, from: u64, to: u64, loss: Loss) {
     let mut bytes = fs::read(history_log(scratch)).unwrap();
     let mut at = from as usize;
     while at < to as usize {
-        let kind = bytes[at + 4];
-        let len = u32::from_le_bytes(bytes[at + 5..at + 9].try_into().unwrap()) as usize;
-        let body = at + 13;
+        let (kind, body, len) = frame_at(&bytes, at);
         match loss {
             Loss::WholeFrames => bytes[at..body + len].fill(0),
             Loss::BlobBodies if kind == 1 => bytes[body + 46..body + len].fill(0),
