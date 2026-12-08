@@ -27,6 +27,7 @@ pub enum BackupStatus {
         deleted: Vec<DeletedChapter>,
     },
     OtherFileOnly,
+    HistoryDamaged,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -390,6 +391,11 @@ impl BookData {
             .find(|slot| original == Original::FromHistory || slot.open_verified().is_ok())?;
         slot.ledger.head = current;
         Some(slot)
+    }
+
+    pub(crate) fn original_base(&self, current: FileHash) -> Option<FileHash> {
+        self.find_valid(current, Original::FromHistory)
+            .map(|slot| slot.ledger.base)
     }
 
     pub(crate) fn ensure(

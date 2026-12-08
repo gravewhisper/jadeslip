@@ -383,6 +383,7 @@ fn a_real_kill_at_every_step_of_a_history_only_save_leaves_a_restorable_book() {
         assert_eq!(scratch.stray_temps(), 0, "{name}");
         let points = book.history().unwrap();
         let oldest = points.last().unwrap().id;
+        assert_eq!(book.original_point().unwrap(), Some(oldest), "{name}");
         book.restore_point(oldest, RevertTarget::WholeBook)
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(
@@ -572,4 +573,131 @@ fn a_damaged_version_among_thousands_is_named_and_nothing_is_written() {
     );
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(scratch.stray_temps(), 0);
+}
+
+fn record_frames(scratch: &Scratch) -> Vec<usize> {
+    let bytes = fs::read(history_log(scratch)).unwrap();
+    let mut at = 0;
+    let mut records = Vec::new();
+    while at + 13 <= bytes.len() {
+        let len = u32::from_le_bytes(bytes[at + 5..at + 9].try_into().unwrap()) as usize;
+        if bytes[at + 4] == 2 {
+            records.push(at + 13);
+        }
+        at += 13 + len;
+    }
+    records
+}
+
+fn damage_record(scratch: &Scratch, which: usize) {
+    let body = record_frames(scratch)[which];
+    let mut bytes = fs::read(history_log(scratch)).unwrap();
+    bytes[body] ^= 0xff;
+    fs::write(history_log(scratch), bytes).unwrap();
+}
+
+fn assert_damage_reported(book: &Book, label: &str) {
+    assert!(
+        matches!(book.backup_status(), Ok(BackupStatus::HistoryDamaged)),
+        "{label}"
+    );
+    assert!(
+        matches!(book.original_point(), Err(Error::HistoryDamaged)),
+        "{label}"
+    );
+    assert!(
+        matches!(book.revert_list(), Err(Error::HistoryDamaged)),
+        "{label}"
+    );
+    assert!(
+        matches!(
+            book.revert(RevertTarget::WholeBook),
+            Err(Error::HistoryDamaged)
+        ),
+        "{label}"
+    );
+    let chapter = editable_chapters(&book.read())[0].name.clone();
+    assert!(
+        matches!(
+            book.revert(RevertTarget::Chapter(chapter)),
+            Err(Error::HistoryDamaged)
+        ),
+        "{label}"
+    );
+}
+
+#[test]
+fn a_damaged_point_is_reported_and_never_puts_back_a_later_point() {
+    for (which, saves) in [(0, 3), (1, 3), (2, 3), (0, 1)] {
+        let label = format!("point {which} of {saves}");
+        let scratch = Scratch::new("history-only-lost-point");
+        let path = scratch.place(&fixture(SMALL));
+        let book = scratch.open_as(Original::FromHistory);
+        for (round, marker) in ["QQQONE", "QQQTWO", "QQQTHREE"]
+            .into_iter()
+            .take(saves)
+            .enumerate()
+        {
+            edit_chapter(&book, round % 2, marker);
+        }
+        let oldest = book.history().unwrap().pop().unwrap().id;
+        assert_eq!(book.original_point().unwrap(), Some(oldest), "{label}");
+        drop(book);
+        damage_record(&scratch, which);
+        let before = fs::read(&path).unwrap();
+        let book = scratch.open_as(Original::FromHistory);
+        assert_eq!(book.history().unwrap().len(), saves - 1, "{label}");
+        assert_damage_reported(&book, &label);
+        assert_eq!(fs::read(&path).unwrap(), before, "{label}");
+        edit_chapter(&book, 1, "QQQAFTER");
+        drop(book);
+        assert_damage_reported(
+            &scratch.open_as(Original::FromHistory),
+            &format!("{label}, after another save"),
+        );
+    }
+}
+
+#[test]
+fn a_damaged_record_of_a_save_that_never_landed_is_not_reported() {
+    let scratch = Scratch::new("history-only-lost-unlanded");
+    let path = scratch.place(&fixture(SMALL));
+    let book = scratch.open_as(Original::FromHistory);
+    edit_chapter(&book, 0, "QQQONE");
+    fail_at(Step::StampRechecked);
+    let target = editable_chapters(&book.read()).swap_remove(1);
+    let entry = NewEntry::deflate(target.name, &with_marker(&target.bytes, "QQQNEVER"));
+    assert!(book.save_entries(vec![entry]).is_err());
+    install(|_| Ok(()));
+    edit_chapter(&book, 1, "QQQTWO");
+    drop(book);
+    assert_eq!(record_frames(&scratch).len(), 3);
+    damage_record(&scratch, 1);
+    let book = scratch.open_as(Original::FromHistory);
+    assert!(book.original_point().unwrap().is_some());
+    book.revert(RevertTarget::WholeBook).unwrap();
+    assert_same(&entries_of(&path), &entries_of(&fixture(SMALL)), "put back");
+}
+
+#[test]
+fn a_damaged_record_of_a_swap_before_any_save_is_reported() {
+    let scratch = Scratch::new("history-only-lost-swap");
+    let path = scratch.place(&fixture(SMALL));
+    let book = scratch.open_as(Original::FromHistory);
+    let (_elsewhere, incoming) = other_copy(&scratch, "QQQSYNCED");
+    book.replace_with(&incoming).unwrap();
+    assert!(book.original_point().unwrap().is_some());
+    drop(book);
+    damage_record(&scratch, 0);
+    let before = fs::read(&path).unwrap();
+    let book = scratch.open_as(Original::FromHistory);
+    assert!(book.history().unwrap().is_empty());
+    assert_damage_reported(&book, "swap");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    edit_chapter(&book, 1, "QQQAFTER");
+    drop(book);
+    assert_damage_reported(
+        &scratch.open_as(Original::FromHistory),
+        "swap, after a save",
+    );
 }

@@ -1484,6 +1484,7 @@ fn a_real_kill_at_every_step_of_an_op_leaves_old_or_new_and_recovery_converges()
                 let listed = match reopened.backup_status().unwrap() {
                     BackupStatus::Valid { deleted, .. } => deleted.len(),
                     BackupStatus::None | BackupStatus::OtherFileOnly => 0,
+                    BackupStatus::HistoryDamaged => panic!("{op_name} {name}: damaged"),
                 };
                 assert_eq!(listed, expected, "{op_name} {name}: restore list");
             }

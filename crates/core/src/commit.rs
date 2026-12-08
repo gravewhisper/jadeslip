@@ -586,10 +586,12 @@ impl Book {
         self.check_unchanged(&mut state)?;
         let from_history = match self.original {
             Original::Copy => None,
-            Original::FromHistory => match self.original_status(&mut state)? {
-                Some(created_at) => Some(created_at),
-                None if state.history.records()?.is_empty() => return Ok(BackupStatus::None),
-                None => return Ok(BackupStatus::OtherFileOnly),
+            Original::FromHistory => match self.original_status(&mut state) {
+                Ok(Some(created_at)) => Some(created_at),
+                Ok(None) if state.history.records()?.is_empty() => return Ok(BackupStatus::None),
+                Ok(None) => return Ok(BackupStatus::OtherFileOnly),
+                Err(Error::HistoryDamaged) => return Ok(BackupStatus::HistoryDamaged),
+                Err(error) => return Err(error),
             },
         };
         let names = head.entry_names();
@@ -1240,9 +1242,9 @@ impl Book {
 
         let mut warnings = Vec::new();
         let timer = Instant::now();
-        let (rows, file_before) = (head.rows().len(), slot.ledger.head);
+        let (rows, file_before, origin) = (head.rows().len(), slot.ledger.head, slot.ledger.base);
         let label = label.as_deref();
-        let record = move |changes| cause.record(rows, file_before, hash, changes, label);
+        let record = move |changes| cause.record(rows, file_before, hash, origin, changes, label);
         let written = match self.original {
             Original::Copy => None,
             Original::FromHistory => {

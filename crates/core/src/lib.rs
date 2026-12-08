@@ -193,6 +193,7 @@ pub enum Error {
     ChangedOnDisk,
     PlanStale,
     Cancelled,
+    HistoryDamaged,
     NotEditable(String),
     WouldBreak(String),
     Book(String),
@@ -210,6 +211,7 @@ impl Error {
                     .to_owned()
             }
             Error::Cancelled => "Stopped. The book was not changed.".to_owned(),
+            Error::HistoryDamaged => "Part of this book's history is damaged, so the original can no longer be put back. Nothing was changed.".to_owned(),
             Error::NotEditable(why)
             | Error::WouldBreak(why)
             | Error::Book(why)

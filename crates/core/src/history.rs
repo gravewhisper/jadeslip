@@ -134,6 +134,7 @@ pub(crate) struct Record {
     pub(crate) changes: Vec<Change>,
     pub(crate) carried: Vec<Change>,
     pub(crate) label: Option<String>,
+    pub(crate) origin: Option<FileHash>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,6 +157,8 @@ struct StoredRecord {
     carried: Vec<StoredChange>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
 }
 
 fn stored(changes: &[Change]) -> Vec<StoredChange> {
@@ -194,6 +197,7 @@ impl Record {
             changes: stored(&self.changes),
             carried: stored(&self.carried),
             label: self.label.clone(),
+            origin: self.origin.as_ref().map(hex),
         };
         serde_json::to_vec(&stored).unwrap_or_default()
     }
@@ -209,6 +213,10 @@ impl Record {
             changes: parsed(stored.changes)?,
             carried: parsed(stored.carried)?,
             label: stored.label,
+            origin: match stored.origin {
+                Some(text) => Some(parse_hex(&text)?),
+                None => None,
+            },
         })
     }
 
@@ -685,6 +693,10 @@ fn blob_payload(key: BlobKey, packed: &Packed) -> Vec<u8> {
     payload
 }
 
+pub(crate) fn origin_of(records: &[Record]) -> Option<FileHash> {
+    records.iter().rev().find_map(|record| record.origin)
+}
+
 pub(crate) fn key_of(packed: &Packed) -> BlobKey {
     BlobKey::of(packed)
 }
@@ -810,9 +822,12 @@ impl History {
         staged.finish(staged.sync())
     }
 
-    pub(crate) fn stage(&mut self, frames: Vec<Frame>, record: Record) -> io::Result<Staged> {
+    pub(crate) fn stage(&mut self, frames: Vec<Frame>, mut record: Record) -> io::Result<Staged> {
         let trusted = std::mem::take(&mut self.trusted);
         let found = self.refresh().map(|index| {
+            if !index.records.is_empty() {
+                record.origin = origin_of(&index.records);
+            }
             let reusable: HashSet<BlobKey> = frames
                 .iter()
                 .filter(|frame| {
@@ -954,6 +969,16 @@ impl StateAt {
 impl Landed<'_> {
     pub(crate) fn reaches_current(&self) -> bool {
         !self.gap_at_end
+    }
+
+    pub(crate) fn reaches_origin(&self, origin: Option<FileHash>, current: FileHash) -> bool {
+        let start = self
+            .points
+            .first()
+            .map_or(current, |(_, record)| record.file_before);
+        !self.gap_at_end
+            && !self.gap_before.contains(&true)
+            && origin.is_none_or(|origin| origin == start)
     }
 
     pub(crate) fn find(&self, id: PointId) -> Option<RecordIx> {

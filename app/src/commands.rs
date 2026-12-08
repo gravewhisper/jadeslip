@@ -208,6 +208,7 @@ pub fn backup_status(session: State<'_, Session>) -> Result<BackupView, String> 
         Ok(match status {
             BackupStatus::None => BackupView::None,
             BackupStatus::OtherFileOnly => BackupView::OtherFileOnly,
+            BackupStatus::HistoryDamaged => return Err(Error::HistoryDamaged.user_message()),
             BackupStatus::Valid { deleted, .. } => BackupView::Valid {
                 deleted: deleted.into_iter().map(DeletedRow::from).collect(),
             },
@@ -467,7 +468,7 @@ impl From<Error> for SaveFailure {
             Error::WouldBreak(_) => "wouldBreak",
             Error::SaveFailed(_) => "saveFailed",
             Error::Cancelled => "cancelled",
-            Error::Book(_) | Error::Limit(_) | Error::Io(_) => "other",
+            Error::HistoryDamaged | Error::Book(_) | Error::Limit(_) | Error::Io(_) => "other",
         };
         SaveFailure {
             kind,

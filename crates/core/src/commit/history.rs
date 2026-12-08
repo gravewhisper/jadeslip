@@ -7,6 +7,7 @@ use crate::chapter::decode_and_model;
 use crate::history::{
     BlobKey, Chains, Change, DiffPart, Frame, History, Lookup, PointId, PointKind, Pruned, Record,
     RecordIx, RecordKind, Staged, StateAt, Tip, Version, damaged, diff_text, key_of, landed,
+    origin_of,
 };
 use crate::library::now_ms;
 use crate::manage::unwrap_links;
@@ -259,6 +260,7 @@ impl Cause {
         rows: usize,
         file_before: FileHash,
         file_after: FileHash,
+        origin: FileHash,
         changes: Vec<Change>,
         label: Option<&str>,
     ) -> Record {
@@ -274,6 +276,7 @@ impl Cause {
             changes,
             carried: Vec::new(),
             label: label.and_then(point_label),
+            origin: Some(origin),
         }
     }
 }
@@ -348,6 +351,7 @@ impl Book {
             changes: Vec::new(),
             carried: Vec::new(),
             label: None,
+            origin: Some(self.origin_before_history(current)),
         };
         let id = record.id();
         state.history.append(Vec::new(), record)?;
@@ -364,14 +368,29 @@ impl Book {
         })
     }
 
+    fn origin_before_history(&self, current: FileHash) -> FileHash {
+        self.data.original_base(current).unwrap_or(current)
+    }
+
     fn oldest(&self, state: &mut WriterState) -> Result<Option<(RecordIx, StateAt, u64)>, Error> {
         let current = self.file_hash(state)?;
         let records = state.history.records()?;
         let view = landed(records, current);
+        let origin = origin_of(records).or_else(|| self.data.original_base(current));
+        if !view.reaches_origin(origin, current) {
+            return Err(Error::HistoryDamaged);
+        }
         Ok(view
             .points
             .first()
             .and_then(|(ix, record)| Some((*ix, view.state_at(*ix)?, record.at))))
+    }
+
+    pub fn original_point(&self) -> Result<Option<PointId>, Error> {
+        let mut state = self.lock_state();
+        let oldest = self.oldest(&mut state)?;
+        let records = state.history.records()?;
+        Ok(oldest.map(|(ix, _, _)| records[ix.0 as usize].id()))
     }
 
     pub(super) fn original_status(&self, state: &mut WriterState) -> Result<Option<u64>, Error> {
@@ -414,7 +433,10 @@ impl Book {
         let head = self.read();
         self.check_unchanged(&mut state)?;
         let current = self.file_hash(&mut state)?;
-        let oldest = self.oldest(&mut state)?;
+        let oldest = match self.oldest(&mut state) {
+            Err(Error::HistoryDamaged) => None,
+            found => found?,
+        };
         let tip = self.tip(&head);
         let mut freed = 0;
         for slot in self.data.with_copy() {
@@ -730,11 +752,14 @@ impl Book {
         file.sync_all()?;
         let incoming_hash = hash_of(&file)?;
         let reader = Reader::open(file, self.limits)?;
+        state.slot = None;
+        let mut slot = match self.original {
+            Original::FromHistory => Some(self.data.ensure(&self.path, current, self.original)?),
+            Original::Copy => self.data.find_valid(current, self.original),
+        };
         if incoming_hash != current {
             self.keep_outgoing(&mut state, &reader, current, incoming_hash)?;
         }
-        state.slot = None;
-        let mut slot = self.data.find_valid(current, self.original);
         if let Some(slot) = &mut slot {
             slot.set_pending(incoming_hash).map_err(not_placed)?;
         }
@@ -789,13 +814,14 @@ impl Book {
         };
         let written = (self.original == Original::FromHistory).then_some(&written);
         let rows = head.rows().len();
+        let origin = self.origin_before_history(current);
         let staged = start(
             &mut state.history,
             &head,
             written,
             names,
             &self.limits,
-            |changes| Cause::Save.record(rows, current, incoming_hash, changes, None),
+            |changes| Cause::Save.record(rows, current, incoming_hash, origin, changes, None),
         )
         .map_err(kept_failed)?;
         state

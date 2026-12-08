@@ -56,6 +56,7 @@ fn record(entry: &str, before: Option<&Packed>, from: u8, to: u8) -> Record {
         }],
         carried: Vec::new(),
         label: None,
+        origin: None,
     }
 }
 
@@ -346,6 +347,7 @@ fn point(
             .collect(),
         carried: Vec::new(),
         label: None,
+        origin: None,
     }
 }
 
@@ -1380,6 +1382,7 @@ fn simulate(ops: &[Op], long: bool) -> Simulated {
                     changes,
                     carried: Vec::new(),
                     label: None,
+                    origin: None,
                 },
             )
         };
@@ -1402,6 +1405,7 @@ fn simulate(ops: &[Op], long: bool) -> Simulated {
                     changes: Vec::new(),
                     carried: Vec::new(),
                     label: None,
+                    origin: None,
                 },
             )),
             Op::Restore(to, entries) => {
