@@ -69,7 +69,7 @@
 <button class="btn ibtn tool" id="tool-undo" aria-label="Undo"><svg class="icon" aria-hidden="true"><use href="#i-undo-2"/></svg></button>
 <button class="btn ibtn tool" id="tool-redo" aria-label="Redo"><svg class="icon" aria-hidden="true"><use href="#i-redo-2"/></svg></button>
 <button class="btn tool" id="tool-history" aria-label="History and snapshots"><svg class="icon" aria-hidden="true"><use href="#i-history"/></svg>History</button>
-<button class="btn tool" id="tool-revert" aria-label="Revert to backup"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>Revert</button>
+<button class="btn tool" id="tool-revert" aria-label="Put back the original"><svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>Put back</button>
 </div>
 <div class="tools" role="group" aria-label="Panels">
 <button class="btn ibtn" id="open-palette" aria-label="Jump" disabled><svg class="icon" aria-hidden="true"><use href="#i-hash"/></svg></button>
@@ -236,13 +236,13 @@
 <div class="actions"><button class="btn line" id="details-cancel">Cancel</button><button class="btn primary" id="details-save">Save to book</button></div>
 </div></div>
 <div class="scrim" id="revert-dialog" hidden><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="revert-title">
-<h2 id="revert-title">Revert to backup</h2>
+<h2 id="revert-title">Put back the original</h2>
 <p id="revert-text"></p>
 <div class="deleted-rows" id="revert-restores" hidden></div>
 <div class="actions">
 <button class="btn line" id="revert-cancel">Cancel</button>
-<button class="btn line" id="revert-chapter">Revert chapter</button>
-<button class="btn primary" id="revert-whole">Revert whole book</button>
+<button class="btn line" id="revert-chapter">Put back chapter</button>
+<button class="btn primary" id="revert-whole">Put back whole book</button>
 </div>
 </div></div>
 <div class="scrim" id="history-dialog" hidden><div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="history-title">
@@ -310,12 +310,12 @@
 <div class="prefsrow"><div class="prefsname">Total</div><span class="prefsnum" id="prefs-total"></span></div>
 <h4>Snapshot cleanup</h4>
 <div class="prefsrow"><div class="prefsname">Keep automatic snapshots for</div><div class="seg" role="group" aria-label="Keep automatic snapshots for" id="prefs-keep"><button id="prefs-keep-days7">7 days</button><button id="prefs-keep-days30">30 days</button><button id="prefs-keep-days90">90 days</button><button id="prefs-keep-year">1 year</button><button id="prefs-keep-forever">Forever</button></div></div>
-<p class="prefshint">Named snapshots and original backups are always kept.</p>
+<p class="prefshint">Named snapshots, the latest edit and each book's original are always kept.</p>
 <div class="prefsclean"><button class="btn line" id="prefs-clean-now">Clean up now</button><span id="prefs-clean-result" role="status"></span></div>
 <p class="prefshint" id="prefs-last-cleanup"></p>
 <h4>Books</h4>
 <div class="prefstable" role="table" aria-label="Data kept for each book">
-<div class="prow phead" role="row"><span role="columnheader">Book</span><span class="num" role="columnheader">Book file</span><span class="num" role="columnheader">History</span><span class="num" role="columnheader">Original backup</span><span class="num" role="columnheader">Other</span><span class="num" role="columnheader">Total</span></div>
+<div class="prow phead" role="row"><span role="columnheader">Book</span><span class="num" role="columnheader">Book file</span><span class="num" role="columnheader">Edit history</span><span class="num" role="columnheader">Other</span><span class="num" role="columnheader">Total</span></div>
 <div id="prefs-books" role="rowgroup"></div>
 <p class="prefshint pempty" id="prefs-books-status" hidden></p>
 </div>

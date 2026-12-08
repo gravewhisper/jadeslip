@@ -784,9 +784,7 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
         shown_label(now, entry).as_deref() == Some(renamed.as_str())
     });
 
-    let backups = backups_in(&data);
-    assert_eq!(backups.len(), 1, "one backup record for the in-place book");
-    assert_eq!(fs::read(&backups[0]).unwrap(), original, "the in-place book was backed up before the clean-up");
+    assert!(backups_in(&data).is_empty(), "the in-place book keeps no copy, only Edit history");
 
     click_id(&mut app, "undo-action");
     wait_for(&mut app, "the undo", |now| now["toast"] == "Clean-up undone.");

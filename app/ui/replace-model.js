@@ -1,7 +1,7 @@
 const count = (value) => value.toLocaleString('en-US');
 const plural = (value, one, many) => `${count(value)} ${value === 1 ? one : many}`;
 
-export const UNDO_TEXT = 'To undo it, use Revert to backup, which returns the whole book to how it was before your first edit.';
+export const UNDO_TEXT = 'To undo it, use Put back the original, which returns the whole book to how it was before your first edit.';
 
 export const emptyChoices = () => ({ hits: new Set(), chapters: new Set() });
 
@@ -85,11 +85,11 @@ export function previewFooter(preview, shown) {
 export const canApply = (preview, left, busy) => !busy && preview !== null && preview.limited === 0 && left.changes > 0;
 
 export function appliedText(end) {
-  return `${plural(end.changes, 'change', 'changes')} saved. Your original is backed up.`;
+  return `${plural(end.changes, 'change', 'changes')} saved. Edit history keeps your original.`;
 }
 
 export function progressText({ done, total }) {
-  if (total === 0) return 'Backing up your original.';
+  if (total === 0) return 'Getting the save ready.';
   if (done >= total) return 'Finishing the save.';
   return `${count(done)} of ${plural(total, 'chapter', 'chapters')} changed.`;
 }
@@ -102,6 +102,6 @@ export function offerText(preview) {
 export function offerDialog(offer, preview) {
   return {
     title: `Fix ${plural(preview.changes, 'more copy', 'more copies')}?`,
-    text: `Sample preview: "${offer.from}" becomes "${offer.to}" in ${plural(preview.chapters, 'chapter', 'chapters')}. Whole words only. Capitalised and all-capitals copies follow their own case. Every change is saved at once, and your original stays backed up. ${UNDO_TEXT}`,
+    text: `Sample preview: "${offer.from}" becomes "${offer.to}" in ${plural(preview.chapters, 'chapter', 'chapters')}. Whole words only. Capitalised and all-capitals copies follow their own case. Every change is saved at once, and Edit history keeps your original. ${UNDO_TEXT}`,
   };
 }

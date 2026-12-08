@@ -236,7 +236,7 @@ fn preview_exclude_apply_and_search_again_match_the_truth() {
         "the count before any exclusion"
     );
     assert!(summary.contains("Applied as one atomic save."));
-    assert!(summary.contains("Revert to backup"));
+    assert!(summary.contains("Put back the original"));
     assert_eq!(shown["rows"][0]["mark"], term);
     assert_eq!(shown["rows"][0]["inserted"], "<new&term>");
     let on_disk_before = fs::read(&book).unwrap();
@@ -347,7 +347,7 @@ fn fix_everywhere_from_a_real_typed_correction() {
         asked["fixText"]
             .as_str()
             .unwrap()
-            .contains("Revert to backup")
+            .contains("Put back the original")
     );
     assert_eq!(
         fs::read(&book).unwrap(),

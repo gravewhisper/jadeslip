@@ -116,7 +116,7 @@ export function deleteAsk(rows) {
   if (rows.length === 1) {
     return {
       title: `Delete "${rows[0].title}"?`,
-      text: 'The chapter leaves the book and its table of contents. You can restore it from the backup.',
+      text: 'The chapter leaves the book and its table of contents. You can restore it from Deleted chapters.',
       ok: 'Delete chapter',
     };
   }

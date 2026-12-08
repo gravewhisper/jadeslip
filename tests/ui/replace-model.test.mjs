@@ -62,7 +62,7 @@ test('the summary names the count, the skipped, the atomic save and how to undo'
   assert.match(text, /2 cross formatting\./);
   assert.match(text, /1 chapter could not be read/);
   assert.match(text, /Applied as one atomic save\./);
-  assert.match(text, /Revert to backup/);
+  assert.match(text, /Put back the original/);
   assert.match(summaryText(preview({ limited: 3 }), { changes: 4, chapters: 2 }), /too slow.*3 chapters.*cannot be applied/);
 });
 
@@ -90,7 +90,7 @@ test('copy reads right for one and for many', () => {
   assert.equal(offerText(preview({ changes: 1 })), 'Fixed here. 1 more copy in this book.');
   assert.equal(offerDialog(offer, preview({ changes: 37, chapters: 31 })).title, 'Fix 37 more copies?');
   assert.match(offerDialog(offer, preview({ changes: 37, chapters: 31 })).text, /"a"b" becomes "<c>" in 31 chapters/);
-  assert.equal(progressText({ done: 0, total: 0 }), 'Backing up your original.');
+  assert.equal(progressText({ done: 0, total: 0 }), 'Getting the save ready.');
   assert.equal(progressText({ done: 2, total: 5 }), '2 of 5 chapters changed.');
   assert.equal(progressText({ done: 5, total: 5 }), 'Finishing the save.');
 });

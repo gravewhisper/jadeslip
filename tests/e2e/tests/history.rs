@@ -1,4 +1,4 @@
-use jadeslip_e2e::{App, KEY_ESCAPE, generated_book, repo_root, scratch_dir};
+use jadeslip_e2e::{App, KEY_ESCAPE, differing_entries, generated_book, repo_root, scratch_dir};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -103,17 +103,6 @@ fn writable_copy(source: &Path, path: &Path) -> PathBuf {
     perms.set_readonly(false);
     fs::set_permissions(path, perms).unwrap();
     path.to_owned()
-}
-
-fn differing_entries(one: &Path, two: &Path) -> Vec<String> {
-    let script = "import json,sys,zipfile\na=zipfile.ZipFile(sys.argv[1]);b=zipfile.ZipFile(sys.argv[2])\nnames=sorted(set(a.namelist())|set(b.namelist()))\nout=[n for n in names if n not in a.namelist() or n not in b.namelist() or a.read(n)!=b.read(n)]\nprint(json.dumps(out))";
-    let done = Command::new("python3")
-        .args(["-I", "-c", script])
-        .arg(one)
-        .arg(two)
-        .output()
-        .unwrap();
-    serde_json::from_slice(&done.stdout).unwrap()
 }
 
 fn assert_valid(path: &Path) {

@@ -590,10 +590,21 @@ pub fn data_files_besides_covers(data: &Path) -> Vec<String> {
     out
 }
 
+pub fn differing_entries(one: &Path, two: &Path) -> Vec<String> {
+    let script = "import json,sys,zipfile\na=zipfile.ZipFile(sys.argv[1]);b=zipfile.ZipFile(sys.argv[2])\nnames=sorted(set(a.namelist())|set(b.namelist()))\nout=[n for n in names if n not in a.namelist() or n not in b.namelist() or a.read(n)!=b.read(n)]\nprint(json.dumps(out))";
+    let done = Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(one)
+        .arg(two)
+        .output()
+        .unwrap();
+    serde_json::from_slice(&done.stdout).unwrap()
+}
+
 pub fn place_name(data: &Path, book: &Path) -> String {
     let library = jadeslip_core::Library::open(jadeslip_core::LibraryConfig {
         data_dir: data.to_owned(),
-        original: jadeslip_core::Original::Copy,
+        original: jadeslip_core::Original::FromHistory,
     })
     .expect("the data folder opens");
     let key = library.key_of_file(book).expect("the book has a key");

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use jadeslip_e2e::{
-    App, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP, MASK_CTRL, MASK_SHIFT, generated_book, largest_real_book, repo_root, scratch_dir,
+    App, KEY_DOWN, KEY_ESCAPE, KEY_LEFT, KEY_RIGHT, KEY_UP, MASK_CTRL, MASK_SHIFT, differing_entries, generated_book, largest_real_book, repo_root, scratch_dir,
     window_title_of,
 };
 use std::ffi::CString;
@@ -175,17 +175,6 @@ fn writable_copy(source: &Path, path: &Path) -> PathBuf {
 
 fn copy_of(name: &str, dir: &Path, as_name: &str) -> PathBuf {
     writable_copy(&generated_book(name), &dir.join(as_name))
-}
-
-fn differing_entries(one: &Path, two: &Path) -> Vec<String> {
-    let script = "import json,sys,zipfile\na=zipfile.ZipFile(sys.argv[1]);b=zipfile.ZipFile(sys.argv[2])\nnames=sorted(set(a.namelist())|set(b.namelist()))\nout=[n for n in names if n not in a.namelist() or n not in b.namelist() or a.read(n)!=b.read(n)]\nprint(json.dumps(out))";
-    let done = Command::new("python3")
-        .args(["-I", "-c", script])
-        .arg(one)
-        .arg(two)
-        .output()
-        .unwrap();
-    serde_json::from_slice(&done.stdout).unwrap()
 }
 
 fn structure(path: &Path) -> Value {
@@ -1043,7 +1032,7 @@ fn revert_restores_one_chapter_then_the_whole_book_with_the_restore_list() {
     wait_until(&mut app, "the deleted count", |app| {
         !view(app)["deleted"].as_str().unwrap_or("").is_empty()
     });
-    palette_run(&mut app, "Revert to backup");
+    palette_run(&mut app, "Put back the original");
     wait_until(&mut app, "the revert dialog", |app| {
         view(app)["revertOpen"] == json!(true)
     });
@@ -1062,9 +1051,9 @@ fn revert_restores_one_chapter_then_the_whole_book_with_the_restore_list() {
     click_id(&mut app, "revert-whole");
     wait_toast(&mut app, "The whole book is back to your original.");
     assert_eq!(
-        fs::read(&path).unwrap(),
-        fs::read(&original).unwrap(),
-        "whole revert is byte-equal"
+        differing_entries(&path, &original),
+        Vec::<String>::new(),
+        "whole revert brings back every entry"
     );
     wait_until(&mut app, "the records to clear", |app| {
         view(app)["deleted"] == json!("")
@@ -1078,25 +1067,19 @@ fn revert_restores_one_chapter_then_the_whole_book_with_the_restore_list() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-fn slot_backup(data: &Path) -> PathBuf {
-    let books = fs::read_dir(data.join("books"))
+fn history_log(data: &Path) -> PathBuf {
+    fs::read_dir(data.join("books"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
-        .path();
-    let slot = fs::read_dir(books.join("backups"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    slot.join("book.epub")
+        .path()
+        .join("history/log")
 }
 
 #[test]
 #[ignore = "real app: tests/e2e/headless.sh"]
-fn a_leftover_or_damaged_backup_is_refused() {
+fn a_leftover_or_damaged_history_is_refused() {
     let dir = dir_for("leftover");
     let data = dir.join("data");
     let path = copy_of("toc-nav-only", &dir, "book.epub");
@@ -1126,7 +1109,7 @@ fn a_leftover_or_damaged_backup_is_refused() {
     app.wait_first_text();
     install(&mut app);
     wait_reader(&mut app);
-    palette_run(&mut app, "Revert to backup");
+    palette_run(&mut app, "Put back the original");
     wait_until(&mut app, "the refusal", |app| {
         view(app)["revertOpen"] == json!(true)
     });
@@ -1159,25 +1142,26 @@ fn a_leftover_or_damaged_backup_is_refused() {
     type_at_start(&mut made, "QQQKEPT");
     save_and_read(&mut made);
     made.close();
-    let backup = slot_backup(&data_two);
-    let mut bytes = fs::read(&backup).unwrap();
-    let middle = bytes.len() / 2;
-    bytes[middle] ^= 0xFF;
-    fs::write(&backup, &bytes).unwrap();
+    let log = history_log(&data_two);
+    let mut bytes = fs::read(&log).unwrap();
+    bytes[20] ^= 0xFF;
+    fs::write(&log, &bytes).unwrap();
     let kept = fs::read(&book_two).unwrap();
     let mut app = App::launch_with_data_opt(Some(&book_two), &data_two);
     app.wait_first_text();
     install(&mut app);
     wait_reader(&mut app);
-    palette_run(&mut app, "Revert to backup");
-    wait_until(&mut app, "the refusal", |app| {
+    palette_run(&mut app, "Put back the original");
+    wait_until(&mut app, "the put back dialog", |app| {
         view(app)["revertOpen"] == json!(true)
     });
-    assert_eq!(
-        view(&mut app)["revertWhole"],
-        json!(false),
-        "a damaged backup is not offered"
-    );
+    click_id(&mut app, "revert-whole");
+    wait_until(&mut app, "the damage named", |app| {
+        view(app)["toast"]
+            .as_str()
+            .unwrap_or("")
+            .contains("is damaged, so nothing was restored.")
+    });
     app.close();
     assert_eq!(fs::read(&book_two).unwrap(), kept);
     let _ = fs::remove_dir_all(&dir);
@@ -1677,7 +1661,7 @@ fn a_whole_revert_lands_on_a_real_chapter_when_the_shown_one_was_added_after_the
     );
     click_id(&mut app, "revert-whole");
     wait_toast(&mut app, "The whole book is back to your original.");
-    assert_eq!(fs::read(&path).unwrap(), fs::read(&original).unwrap());
+    assert_eq!(differing_entries(&path, &original), Vec::<String>::new());
     wait_until(&mut app, "a real chapter on the page", |app| {
         !view(app)["text"].as_str().unwrap_or("").is_empty()
     });
@@ -2938,7 +2922,8 @@ fn editing_details_in_the_reader_retitles_the_window_and_a_revert_brings_everyth
     let covered = copy_of("cover-epub3", &dir, "covered.epub");
     shelve(&data, &[&covered]);
     let shelved = copy_titled(&data, "Cover Epub3");
-    let original = fs::read(&shelved).unwrap();
+    let original = dir.join("shelved-original.epub");
+    fs::copy(&shelved, &original).unwrap();
     let thumb = data.join("books").join(shelf_key(&data)).join("cover.jpg");
     let original_thumb = fs::read(&thumb).unwrap();
     let new_cover = dir.join("new-cover.png");
@@ -2967,7 +2952,7 @@ fn editing_details_in_the_reader_retitles_the_window_and_a_revert_brings_everyth
     });
     assert_eq!(
         fs::read(&shelved).unwrap(),
-        original,
+        fs::read(&original).unwrap(),
         "a closed dialog writes nothing"
     );
 
@@ -3004,16 +2989,16 @@ fn editing_details_in_the_reader_retitles_the_window_and_a_revert_brings_everyth
     );
     assert_valid(&shelved);
 
-    palette_run(&mut app, "Revert to backup");
+    palette_run(&mut app, "Put back the original");
     wait_until(&mut app, "the revert dialog", |app| {
         view(app)["revertOpen"] == json!(true)
     });
     click_id(&mut app, "revert-whole");
     wait_toast(&mut app, "The whole book is back to your original.");
     assert_eq!(
-        fs::read(&shelved).unwrap(),
-        original,
-        "the revert is byte-equal"
+        differing_entries(&shelved, &original),
+        Vec::<String>::new(),
+        "the revert brings back every entry"
     );
     assert_eq!(view(&mut app)["crumb"], json!("Cover Epub3"));
     wait_until(&mut app, "the old window title", |app| {

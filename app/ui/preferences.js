@@ -1,6 +1,6 @@
-import { deleteOriginalBackup, dictionariesInfo, storageClean, storageInfo, storagePreview, storageReveal } from './ipc.js';
+import { dictionariesInfo, storageClean, storageInfo, storagePreview, storageReveal } from './ipc.js';
 import {
-  KEEP_PERIODS, backupAsk, cleanedText, isShorter, keepAsk, lastCleanupText, storageRows, wordsText,
+  KEEP_PERIODS, cleanedText, isShorter, keepAsk, lastCleanupText, storageRows, wordsText,
 } from './preferences-model.js';
 import { FONTS, FONT_RANGE, PRESETS, isPreset } from './prefs.js';
 import { MIN_TEXT_CONTRAST, THEMES, hexColour, lowText, ratioText } from './theme-model.js';
@@ -108,16 +108,9 @@ export function createPreferences({ prefs, showToast, onClosed }) {
     cell.append(make('span', 'ptitle', book.title));
     const notes = [namesText(book.authors), book.onShelf ? null : 'Not on the shelf', book.open ? 'Open now' : null].filter(Boolean);
     if (notes.length > 0) cell.append(make('span', 'pnote', notes.join(', ')));
-    if (book.backup > 0) {
-      const drop = make('button', 'btn small line', 'Delete original backup');
-      drop.id = `prefs-backup-delete-${book.key}`;
-      drop.dataset.key = book.key;
-      drop.addEventListener('click', () => void dropBackup(book));
-      cell.append(drop);
-    }
     const history = make('span', 'num', sizeText(book.history));
     history.title = `${book.points.toLocaleString('en-US')} automatic, ${book.named.toLocaleString('en-US')} named`;
-    const cells = [make('span', 'num', book.book > 0 ? sizeText(book.book) : 'None'), history, make('span', 'num', book.backup > 0 ? sizeText(book.backup) : 'None'), make('span', 'num', sizeText(book.other)), make('span', 'num total', sizeText(book.total))];
+    const cells = [make('span', 'num', book.book > 0 ? sizeText(book.book) : 'None'), history, make('span', 'num', sizeText(book.other)), make('span', 'num total', sizeText(book.total))];
     for (const one of cells) one.setAttribute('role', 'cell');
     row.append(cell, ...cells);
     return row;
@@ -183,16 +176,6 @@ export function createPreferences({ prefs, showToast, onClosed }) {
         settle(yes);
       };
     });
-  }
-
-  async function dropBackup(book) {
-    if (!await ask(backupAsk(book))) return;
-    try {
-      await deleteOriginalBackup(book.key);
-    } catch (failure) {
-      showToast(`The original backup could not be deleted. ${plainError(failure)}`);
-    }
-    await loadStorage();
   }
 
   async function guarded(run) {

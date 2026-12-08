@@ -2,7 +2,7 @@ use crate::external::reveal;
 use crate::session::{Session, data_dir, guarded};
 use jadeslip_core::storage::{self, Pruning};
 use jadeslip_core::{
-    Book, BookKey, Keep, ShelfEntry, TempFile, dictionaries_dir, installed, key_hex, parse_key,
+    Book, BookKey, Keep, ShelfEntry, TempFile, dictionaries_dir, installed, key_hex,
     plain_io,
 };
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,6 @@ struct BookStorage {
     open: bool,
     book: u64,
     history: u64,
-    backup: u64,
     other: u64,
     points: u32,
     named: u32,
@@ -50,11 +49,6 @@ struct BookStorage {
 pub struct Removed {
     points: u32,
     books: u32,
-    bytes: u64,
-}
-
-#[derive(Serialize)]
-pub struct Freed {
     bytes: u64,
 }
 
@@ -241,8 +235,7 @@ pub fn storage_info(session: State<'_, Session>) -> Result<StorageInfo, String> 
                 open: open == Some(key),
                 book,
                 history: found.map_or(0, |usage| usage.history),
-                backup: found.map_or(0, |usage| usage.backup),
-                other: found.map_or(0, |usage| usage.other),
+                other: found.map_or(0, |usage| usage.backup + usage.other),
                 points: count.automatic,
                 named: count.named,
             }
@@ -266,7 +259,7 @@ pub fn storage_info(session: State<'_, Session>) -> Result<StorageInfo, String> 
                 .filter(|usage| !shelf.iter().any(|(key, _)| *key == usage.key))
                 .map(|usage| row(usage.key, None, 0)),
         );
-        books.sort_by_key(|book| Reverse(book.book + book.history + book.backup + book.other));
+        books.sort_by_key(|book| Reverse(book.book + book.history + book.other));
         let stamp = read_stamp(data);
         Ok(StorageInfo {
             data_dir: data.display().to_string(),
@@ -324,19 +317,6 @@ pub fn storage_clean(session: State<'_, Session>, keep: Keep) -> Result<Removed,
 }
 
 #[tauri::command(async)]
-pub fn delete_original_backup(session: State<'_, Session>, key: String) -> Result<Freed, String> {
-    guarded(|| {
-        let key = parse_key(&key).ok_or("That book is not in the data folder.")?;
-        let deleted = match open_book(&session) {
-            Some((open, book)) if open == key => book.delete_backups(),
-            _ => storage::delete_backups(session.library()?.data_dir(), key),
-        };
-        let bytes = deleted.map_err(|error| error.user_message())?;
-        Ok(Freed { bytes })
-    })
-}
-
-#[tauri::command(async)]
 pub fn dictionaries_info() -> Result<Dictionaries, String> {
     let data = data_dir().map_err(|error| error.user_message())?;
     let folder = dictionaries_dir(&data);
@@ -385,7 +365,6 @@ mod tests {
                 open: true,
                 book: 6,
                 history: 4,
-                backup: 3,
                 other: 2,
                 points: 5,
                 named: 1,
@@ -406,7 +385,6 @@ mod tests {
                     "open": true,
                     "book": 6,
                     "history": 4,
-                    "backup": 3,
                     "other": 2,
                     "points": 5,
                     "named": 1
@@ -439,10 +417,6 @@ mod tests {
                 "folder": "/data/dictionaries",
                 "languages": [{"code": "en_US", "name": null, "bundled": true, "words": 7}]
             })
-        );
-        assert_eq!(
-            serde_json::to_value(Freed { bytes: 12 }).unwrap(),
-            serde_json::json!({"bytes": 12})
         );
         assert!(matches!(
             serde_json::from_str::<Folder>("\"dictionaries\"").unwrap(),

@@ -524,7 +524,7 @@ kbd{font-family:inherit;padding:1px 6px;border-radius:4px;background:var(--raise
 .prefsnum{font-variant-numeric:tabular-nums;font-weight:600}
 .prefstable,.prefslist{border-radius:var(--r-popover);background:var(--bg);padding:var(--s1);overflow:hidden}
 .prefslist:empty{display:none}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) 80px 80px 112px 72px 80px;column-gap:var(--s3);align-items:baseline;padding:var(--s2) var(--s3);border-radius:var(--r-control);font-size:var(--fs-secondary)}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) 80px 96px 72px 80px;column-gap:var(--s3);align-items:baseline;padding:var(--s2) var(--s3);border-radius:var(--r-control);font-size:var(--fs-secondary)}
 .prow:not(.phead):hover{background:var(--raise)}
 .phead{font-size:var(--fs-caption);color:var(--faint)}
 .prow .num{text-align:right;font-variant-numeric:tabular-nums}

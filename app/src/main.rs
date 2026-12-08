@@ -181,7 +181,6 @@ fn main() {
         storage::storage_reveal,
         storage::storage_preview,
         storage::storage_clean,
-        storage::delete_original_backup,
         storage::dictionaries_info,
     ]);
     #[cfg(feature = "e2e")]
@@ -271,7 +270,6 @@ fn main() {
         storage::storage_reveal,
         storage::storage_preview,
         storage::storage_clean,
-        storage::delete_original_backup,
         storage::dictionaries_info,
         e2e::ctl_reply,
         e2e::pwned,

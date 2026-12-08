@@ -85,5 +85,4 @@ export const storageInfo = () => invoke('storage_info');
 export const storageReveal = (which) => invoke('storage_reveal', { which });
 export const storagePreview = (keep) => invoke('storage_preview', { keep });
 export const storageClean = (keep) => invoke('storage_clean', { keep });
-export const deleteOriginalBackup = (key) => invoke('delete_original_backup', { key });
 export const dictionariesInfo = () => invoke('dictionaries_info');

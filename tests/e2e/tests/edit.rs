@@ -1322,7 +1322,7 @@ fn the_second_save_in_a_row_uses_the_returned_rev_and_ctrl_s_stays_in_edit() {
     assert_eq!(status(&mut app)["fail"], json!(""));
     assert_eq!(
         status(&mut app)["toast"],
-        json!("Saved. Your original is backed up.")
+        json!("Saved. Edit history keeps your original.")
     );
     app.type_text("qb");
     until(&mut app, "dirty again", DIRTY);

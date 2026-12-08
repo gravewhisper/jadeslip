@@ -1,11 +1,11 @@
 use jadeslip_core::{MIN_TEXT_CONTRAST, Rgb, contrast};
 use jadeslip_e2e::{
-    App, KEY_ENTER, KEY_ESCAPE, MASK_CTRL, MASK_SHIFT, generated_book, scratch_dir,
+    App, KEY_ENTER, KEY_ESCAPE, MASK_CTRL, MASK_SHIFT, differing_entries, generated_book,
+    scratch_dir,
 };
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const KEY_E: u32 = 0x65;
@@ -65,7 +65,6 @@ const INSTALL: &str = r"(()=>{
       title: row.querySelector('.ptitle').textContent,
       cells: [...row.querySelectorAll('.num')].map((cell) => cell.textContent),
       points: row.querySelector('.num[title]').title,
-      deleteBackup: Boolean(row.querySelector('[id^=prefs-backup-delete-]')),
     })),
     confirm: element('prefs-confirm').hidden ? null : {
       title: text('prefs-confirm-title'),
@@ -178,17 +177,6 @@ fn writable_copy(source: &Path, path: &Path) -> PathBuf {
     perms.set_readonly(false);
     fs::set_permissions(path, perms).unwrap();
     path.to_owned()
-}
-
-fn differing_entries(one: &Path, two: &Path) -> Vec<String> {
-    let script = "import json,sys,zipfile\na=zipfile.ZipFile(sys.argv[1]);b=zipfile.ZipFile(sys.argv[2])\nnames=sorted(set(a.namelist())|set(b.namelist()))\nout=[n for n in names if n not in a.namelist() or n not in b.namelist() or a.read(n)!=b.read(n)]\nprint(json.dumps(out))";
-    let done = Command::new("python3")
-        .args(["-I", "-c", script])
-        .arg(one)
-        .arg(two)
-        .output()
-        .unwrap();
-    serde_json::from_slice(&done.stdout).unwrap()
 }
 
 fn ready(app: &mut App) {
@@ -513,7 +501,7 @@ fn book_with_history(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
 
 #[test]
 #[ignore = "real app: tests/e2e/headless.sh"]
-fn storage_lists_the_data_folder_and_the_book_with_its_history_and_backup() {
+fn storage_lists_the_data_folder_and_the_book_with_its_history() {
     let dir = dir_for("storage");
     let (book, data, _) = book_with_history(&dir);
     let mut app = launch(&book, &data, 0);
@@ -537,7 +525,7 @@ fn storage_lists_the_data_folder_and_the_book_with_its_history_and_backup() {
     );
     assert_ne!(row["title"], json!("Not on the shelf"));
     let cells = row["cells"].as_array().unwrap();
-    assert_eq!(cells.len(), 5, "{row}");
+    assert_eq!(cells.len(), 4, "{row}");
     let copy = fs::read_dir(data.join("library"))
         .unwrap()
         .filter_map(Result::ok)
@@ -550,10 +538,8 @@ fn storage_lists_the_data_folder_and_the_book_with_its_history_and_backup() {
         "the book file is the library copy of {copied} bytes: {row}"
     );
     assert!(bytes_of(&cells[1]) > 0.0, "history has bytes: {row}");
-    assert!(bytes_of(&cells[2]) > 0.0, "the backup has bytes: {row}");
-    assert!(bytes_of(&cells[4]) > 0.0, "the total has bytes: {row}");
+    assert!(bytes_of(&cells[3]) > 0.0, "the total has bytes: {row}");
     assert_eq!(row["points"], json!("3 automatic, 1 named"));
-    assert_eq!(row["deleteBackup"], json!(true));
     app.close();
     let _ = fs::remove_dir_all(&dir);
 }
@@ -776,53 +762,33 @@ fn a_new_install_keeps_ninety_days_and_a_data_folder_from_before_keeps_every_poi
 
 #[test]
 #[ignore = "real app: tests/e2e/headless.sh"]
-fn deleting_the_original_backup_asks_then_revert_has_no_backup() {
-    let dir = dir_for("backup");
+fn the_original_is_kept_in_edit_history_without_a_copy_and_puts_back() {
+    let dir = dir_for("original");
+    let original = writable_copy(&generated_book(BOOK), &dir.join("original.epub"));
     let (book, data, _) = book_with_history(&dir);
+    let copies: Vec<PathBuf> = fs::read_dir(data.join("books"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("backups"))
+        .flat_map(|backups| fs::read_dir(backups).into_iter().flatten())
+        .filter_map(Result::ok)
+        .map(|slot| slot.path().join("book.epub"))
+        .filter(|copy| copy.exists())
+        .collect();
+    assert!(copies.is_empty(), "no copy of the book is kept: {copies:?}");
     let mut app = launch(&book, &data, 0);
-    open_storage(&mut app);
-    let row = state(&mut app)["books"][0].clone();
-    let key = row["key"].as_str().unwrap().to_owned();
-    assert!(bytes_of(&row["cells"][2]) > 0.0, "{row}");
-    let backups = data.join("books").join(&key).join("backups");
-    assert!(backups.is_dir());
-
-    click_id(&mut app, &format!("prefs-backup-delete-{key}"));
-    wait_until(&mut app, "the backup confirm", |app| {
-        !state(app)["confirm"].is_null()
+    palette_run(&mut app, "Put back the original");
+    wait_until(&mut app, "the put back dialog", |app| {
+        app.js("!document.getElementById('revert-dialog').hidden") == json!(true)
     });
-    let asked = state(&mut app)["confirm"].clone();
-    assert_eq!(asked["title"], json!("Delete the original backup?"));
-    assert_eq!(asked["ok"], json!("Delete backup"));
-    click_id(&mut app, "prefs-confirm-cancel");
-    wait_until(&mut app, "the confirm closing", |app| {
-        state(app)["confirm"].is_null()
-    });
-    assert!(backups.is_dir(), "Cancel keeps the backup");
-
-    click_id(&mut app, &format!("prefs-backup-delete-{key}"));
-    wait_until(&mut app, "the backup confirm again", |app| {
-        !state(app)["confirm"].is_null()
-    });
-    click_id(&mut app, "prefs-confirm-ok");
-    wait_until(&mut app, "the row without a backup", |app| {
-        let row = state(app)["books"][0].clone();
-        row["cells"][2] == json!("None") && row["deleteBackup"] == json!(false)
-    });
-    assert!(!backups.exists());
-    let row = state(&mut app)["books"][0].clone();
-    assert!(bytes_of(&row["cells"][1]) > 0.0, "history stays: {row}");
-    click_id(&mut app, "prefs-close");
-    wait_until(&mut app, "Preferences closing", |app| {
-        state(app)["open"] == json!(false)
-    });
-
-    palette_run(&mut app, "Revert to backup");
-    wait_toast(
-        &mut app,
-        "This book has no original backup. The next edit makes one from the file as it is now.",
-    );
+    click_id(&mut app, "revert-whole");
+    wait_toast(&mut app, "The whole book is back to your original.");
     app.close();
+    assert_eq!(
+        differing_entries(&book, &original),
+        Vec::<String>::new(),
+        "every file is back as it was"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

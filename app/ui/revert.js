@@ -60,12 +60,12 @@ export function createRevert({ shownIx, requestWhole, bookReshaped, landOn, refr
 
   function fillValid(preview) {
     const changed = preview.changed.length;
-    const parts = ['It goes back to the copy from before your first edit.'];
+    const parts = ['It goes back to the book as it was before your first edit, rebuilt from Edit history.'];
     parts.push(preview.chapter === 'changed'
-      ? 'Reverting this chapter leaves the others as they are.'
-      : 'This chapter already matches the backup, or was added after it.');
-    parts.push(`${plural(changed, 'file differs', 'files differ')} from the backup.`);
-    if (preview.deleted.length > 0) parts.push('Reverting the whole book brings these deleted chapters back:');
+      ? 'Putting back this chapter leaves the others as they are.'
+      : 'This chapter already matches the original, or was added after it.');
+    parts.push(`${plural(changed, 'file differs', 'files differ')} from the original.`);
+    if (preview.deleted.length > 0) parts.push('Putting back the whole book brings these deleted chapters back:');
     fill(parts.join(' '), {
       chapter: preview.chapter,
       whole: true,
@@ -83,9 +83,9 @@ export function createRevert({ shownIx, requestWhole, bookReshaped, landOn, refr
       return;
     }
     if (preview.state === 'none') {
-      showToast('This book has no original backup. The next edit makes one from the file as it is now.');
+      showToast('This book has no edits yet, so it is already the original.');
     } else if (preview.state === 'otherFileOnly') {
-      fill('The backup kept for this book was made from a different copy of the file, so it will not be used. The next edit starts a new backup from the file as it is now.', {
+      fill('The Edit history kept for this book belongs to a different copy of the file, so it cannot put this one back.', {
         chapter: null,
         whole: false,
         closeLabel: 'Close',
@@ -100,13 +100,13 @@ export function createRevert({ shownIx, requestWhole, bookReshaped, landOn, refr
 
   function run(choice, doneText) {
     scrim.hidden = true;
-    return reshape(() => revertBook(choice, shownIx()), doneText, 'This already matches the backup.');
+    return reshape(() => revertBook(choice, shownIx()), doneText, 'This already matches the original.');
   }
 
   cancelButton.addEventListener('click', close);
   chapterButton.addEventListener('click', () => {
     const ix = shownIx();
-    if (ix !== null) void run({ kind: 'chapter', ix }, 'Chapter reverted to the original.');
+    if (ix !== null) void run({ kind: 'chapter', ix }, 'Chapter put back as it was.');
   });
   wholeButton.addEventListener('click', () => void run({ kind: 'wholeBook' }, 'The whole book is back to your original.'));
 

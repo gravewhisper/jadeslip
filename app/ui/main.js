@@ -570,7 +570,7 @@ const EFFECTS = {
   save: runSave,
   settle: ({ result }) => {
     hideFailureBar();
-    if (result?.wrote) showToast('Saved. Your original is backed up.');
+    if (result?.wrote) showToast('Saved. Edit history keeps your original.');
     if (result?.wrote) {
       wroteHere = true;
       void places.flush();
@@ -906,7 +906,7 @@ const palette = createPalette({
     { label: 'Add an EPUB to the shelf', run: () => addPicked() },
     { label: 'Export a copy', run: () => runExport() },
     { label: 'Edit book details', run: () => askDetails() },
-    { label: 'Revert to backup', run: () => askRevert() },
+    { label: 'Put back the original', run: () => askRevert() },
     { label: 'History and snapshots', run: () => askHistory() },
     { label: 'Clean up book…', run: () => askCleanup() },
     { label: 'Open notes', run: () => marks.open() },

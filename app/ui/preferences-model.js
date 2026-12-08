@@ -20,16 +20,10 @@ export function keepAsk(preview, keep) {
   const removes = plural(preview.points, 'automatic history point', 'automatic history points');
   return {
     title: 'Remove older history?',
-    text: `This removes ${removes} older than ${periodOf(keep).label.toLowerCase()} from ${plural(preview.books, 'book', 'books')} and frees ${sizeText(preview.bytes)}. Named snapshots and original backups stay.`,
+    text: `This removes ${removes} older than ${periodOf(keep).label.toLowerCase()} from ${plural(preview.books, 'book', 'books')} and frees ${sizeText(preview.bytes)}. Named snapshots and each book's original stay.`,
     ok: 'Remove',
   };
 }
-
-export const backupAsk = (book) => ({
-  title: 'Delete the original backup?',
-  text: `This deletes the original backup of ${book.title} (${sizeText(book.backup)}). Revert will no longer be able to go back to the file as it was before the first edit, and chapters deleted since then can no longer be restored.`,
-  ok: 'Delete backup',
-});
 
 export function lastCleanupText(lastCleanup, lastFreed, now) {
   if (lastCleanup == null) return 'No automatic cleanup has run yet.';
@@ -38,7 +32,7 @@ export function lastCleanupText(lastCleanup, lastFreed, now) {
 }
 
 export const storageRows = (books) => books
-  .map((book) => ({ ...book, total: book.book + book.history + book.backup + book.other }))
+  .map((book) => ({ ...book, total: book.book + book.history + book.other }))
   .sort((a, b) => b.total - a.total || a.title.localeCompare(b.title));
 
 export const wordsText = (words) => (words === 0 ? 'No added words' : plural(words, 'added word', 'added words'));

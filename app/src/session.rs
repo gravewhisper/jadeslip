@@ -270,7 +270,7 @@ impl Session {
         let library = data_dir().ok().and_then(|data_dir| {
             Library::open(LibraryConfig {
                 data_dir,
-                original: jadeslip_core::Original::Copy,
+                original: jadeslip_core::Original::FromHistory,
             })
             .ok()
         });

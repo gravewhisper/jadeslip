@@ -283,7 +283,7 @@ export function createShelf({ openBook, openPicker, addPicker, newBook, switchTh
       ['Chapters', book.chapters.toLocaleString('en-US')],
       [book.own ? 'Words' : 'Size', book.own ? card.stat : sizeText(book.bytes)],
       ['Last opened', openedText(book.touchedAt, Date.now())],
-      ['Edits', book.backedUp ? 'Original backed up' : 'No edits yet'],
+      ['Edits', book.backedUp ? 'Original kept in Edit history' : 'No edits yet'],
     ];
     element('detail-facts').replaceChildren(...facts.flatMap(([name, value]) => [make('dt', '', name), make('dd', '', value)]));
   }
