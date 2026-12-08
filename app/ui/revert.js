@@ -3,6 +3,10 @@ import { revertBook, revertPreview } from './ipc.js';
 const element = (id) => document.getElementById(id);
 const count = (value) => value.toLocaleString('en-US');
 const plural = (value, one, many) => `${count(value)} ${value === 1 ? one : many}`;
+const REFUSED = {
+  otherFileOnly: 'The Edit history kept for this book belongs to a different copy of the file, so it cannot put this one back.',
+  historyDamaged: "This book's Edit history does not lead to the file as it is now. The file was changed outside Jadeslip, or part of the history is damaged, so the original can no longer be put back.",
+};
 
 export function reshapingRun({ requestWhole, bookReshaped, landOn, refreshPosition, showToast, afterChange }) {
   return (call, doneText, sameText) => requestWhole(async () => {
@@ -84,8 +88,8 @@ export function createRevert({ shownIx, requestWhole, bookReshaped, landOn, refr
     }
     if (preview.state === 'none') {
       showToast('This book has no edits yet, so it is already the original.');
-    } else if (preview.state === 'otherFileOnly') {
-      fill('The Edit history kept for this book belongs to a different copy of the file, so it cannot put this one back.', {
+    } else if (preview.state in REFUSED) {
+      fill(REFUSED[preview.state], {
         chapter: null,
         whole: false,
         closeLabel: 'Close',

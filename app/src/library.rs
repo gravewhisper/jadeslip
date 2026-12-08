@@ -556,6 +556,7 @@ pub struct RevertRowView {
 pub enum RevertPreview {
     None,
     OtherFileOnly,
+    HistoryDamaged,
     Valid {
         changed: Vec<RevertRowView>,
         deleted: Vec<DeletedRow>,
@@ -582,9 +583,7 @@ pub fn revert_preview(
         let deleted = match book.backup_status().map_err(no_message)? {
             BackupStatus::None => return Ok(RevertPreview::None),
             BackupStatus::OtherFileOnly => return Ok(RevertPreview::OtherFileOnly),
-            BackupStatus::HistoryDamaged => {
-                return Err(no_message(jadeslip_core::Error::HistoryDamaged));
-            }
+            BackupStatus::HistoryDamaged => return Ok(RevertPreview::HistoryDamaged),
             BackupStatus::Valid { deleted, .. } => deleted,
         };
         let changed: Vec<RevertRowView> = book
