@@ -1,7 +1,7 @@
 ---- MODULE BookHistory ----
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
-CONSTANTS MaxAppends, MaxCrashes, MaxPowerCuts, MaxExternal, MaxFlushFails, TornUnsynced, MaxPrunes, MaxHolds, HistoryOnly, MaxReplaces, MaxRot, Mutant
+CONSTANTS MaxAppends, MaxCrashes, MaxPowerCuts, MaxExternal, MaxFlushFails, TornUnsynced, MaxPrunes, MaxHolds, MaxReplaces, MaxRot, Mutant
 
 Entries == {"a", "b"}
 Contents == [a : {1, 2}, b : {0, 1}]
@@ -62,7 +62,7 @@ Copies(ix, k) ==
     ELSE IF Mutant = "first_copy" THEN SubSeq(ix.blobs[k], Len(ix.blobs[k]), Len(ix.blobs[k]))
     ELSE ix.blobs[k]
 
-Live(d) == IF ~HistoryOnly \/ Mutant = "ignore_live" THEN {} ELSE {d[e] : e \in Entries} \ {0}
+Live(d) == IF Mutant = "ignore_live" THEN {} ELSE {d[e] : e \in Entries} \ {0}
 
 FrameOk(lg, p, k) ==
     /\ p <= Len(lg)
@@ -171,7 +171,7 @@ NoPointLost ==
         \A v \in vouched : v.id \in pruned \/ v.before = disk \/ \E j \in 1..Len(pts) : pts[j].rec.before = v.before
 
 OriginalKept ==
-    HistoryOnly /\ ~foreign =>
+    ~foreign =>
         \A ix \in Views : LET pts == Shown(ix) IN
             disk = Original \/
             /\ Len(pts) > 0
@@ -193,14 +193,14 @@ Damaged(ix, pts) ==
        \/ Mutant = "any_bad_frame" /\ \E i \in 1..Len(log) : log[i].kind = "rec" /\ ~Intact(log[i])
 
 DamageNotSilent ==
-    HistoryOnly /\ ~foreign =>
+    ~foreign =>
         \A ix \in Views : LET pts == Shown(ix) IN
             \/ Damaged(ix, pts)
             \/ Len(pts) = 0 /\ disk = Original
             \/ Len(pts) > 0 /\ StateAt(pts, disk, 1).before = Original /\ StateAt(pts, disk, 1).complete
 
 NoFalseDamage ==
-    HistoryOnly /\ ~foreign /\ rots = 0 =>
+    ~foreign /\ rots = 0 =>
         \A ix \in Views : ~Damaged(ix, Shown(ix))
 
 NoFalseGap ==
@@ -293,14 +293,13 @@ Reused(lg, ix, tr, f) ==
     /\ f.key \in DOMAIN ix.blobs
     /\ \/ Mutant = "trust_any"
        \/ /\ f.key \in tr
-          /\ \/ ~HistoryOnly
-             \/ Mutant = "reuse_any_form"
+          /\ \/ Mutant = "reuse_any_form"
              \/ lg[Last(ix.blobs[f.key])].base = 0
              \/ SameForm(lg[Last(ix.blobs[f.key])], f)
 
 Choices(k, ch, c) ==
     {BlobFrame(k)} \cup
-    (IF HistoryOnly THEN {TextFrame(k, c[e], c[e]) : e \in {e \in ch : disk[e] = k /\ c[e] # 0}} ELSE {})
+    {TextFrame(k, c[e], c[e]) : e \in {e \in ch : disk[e] = k /\ c[e] # 0}}
 
 Picks(keys, ch, c) ==
     {p \in [keys -> UNION {Choices(k, ch, c) : k \in keys}] : \A k \in keys : p[k] \in Choices(k, ch, c)}
@@ -340,7 +339,7 @@ Stage(c) ==
     /\ appends' = appends + 1
     /\ UNCHANGED <<disk, bookCands, view, cuts, externals, fails, warned, vouched, clean, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, foreign, rots>>
 
-Refused == HistoryOnly /\ Mutant # "warn_in_history_only"
+Refused == Mutant # "warn_on_failed_flush"
 
 SyncHistory ==
     /\ pc = "staged"
@@ -465,7 +464,7 @@ OutsideWrite ==
           /\ bookCands' = {d}
     /\ externals' = externals + 1
     /\ clean' = FALSE
-    /\ foreign' = (foreign \/ HistoryOnly)
+    /\ foreign' = TRUE
     /\ ledger' = NoLedger
     /\ UNCHANGED <<log, pc, view, idx, target, cur, nextId, appends, crashes, cuts, fails, warned, vouched, oldLog, pending, prunes, pruned, untrusted, held, trusted, replaces, rots>>
 
@@ -509,7 +508,7 @@ Replace(d) ==
     /\ nextId' = nextId + 1
     /\ appends' = appends + 1
     /\ replaces' = replaces + 1
-    /\ ledger' = IF HistoryOnly /\ Mutant # "replace_no_ledger" THEN Base ELSE ledger
+    /\ ledger' = IF Mutant = "replace_no_ledger" THEN ledger ELSE Base
     /\ UNCHANGED <<view, target, cur, cuts, externals, warned, clean, oldLog, prunes, pruned, untrusted, held, trusted, foreign, rots>>
 
 
@@ -522,7 +521,7 @@ UnwrittenBase == Mutant \in {"unwritten_base", "unwritten_base_verified", "verif
 WrongBase == Mutant \in {"wrong_base", "wrong_base_verified", "wrong_base_unchecked"}
 StaleBase == Mutant \in {"stale_base", "stale_base_verified"}
 
-KeepsOldest == HistoryOnly /\ Mutant # "drop_oldest"
+KeepsOldest == Mutant # "drop_oldest"
 
 KeepPoint(pts, k, c) ==
     \/ pts[k].rec.kind = "named" /\ Mutant # "drop_named"
@@ -570,8 +569,7 @@ LinkFrom(recs, i, st) ==
     ELSE LinkFrom(recs, i - 1, LinkEntry(recs[i], "b", LinkEntry(recs[i], "a", st)))
 
 Links(recs) ==
-    LET tip == [e \in Entries |-> IF HistoryOnly THEN disk[e] ELSE 0]
-        links == LinkFrom(recs, Len(recs), [newer |-> tip, seen |-> {}, links |-> <<>>]).links
+    LET links == LinkFrom(recs, Len(recs), [newer |-> disk, seen |-> {}, links |-> <<>>]).links
     IN [i \in 1..Len(links) |->
            [links[i] EXCEPT !.base = IF links[i].live \/ Linked(SubSeq(links, 1, i - 1), @) THEN @ ELSE 0]]
 
