@@ -1,20 +1,6 @@
 use super::*;
-use crate::Original;
 
 type Entries = BTreeMap<String, Vec<u8>>;
-
-impl Scratch {
-    fn open_as(&self, original: Original) -> Book {
-        Book::open_with(
-            &self.book_path(),
-            &self.data(),
-            DEFAULT_LIMITS,
-            original,
-            |_| KEY,
-        )
-        .unwrap()
-    }
-}
 
 fn differing(left: &Entries, right: &Entries) -> Vec<String> {
     left.keys()
@@ -99,22 +85,14 @@ fn walk(scratch: &Scratch, book: &Book) -> Journey {
 
 #[test]
 fn every_point_restores_exactly_when_saves_keep_deltas_against_the_book() {
-    let mut logs = Vec::new();
-    for original in [Original::Copy, Original::FromHistory] {
-        let scratch = Scratch::new("history-only-journey");
-        scratch.place(&fixture(SMALL));
-        let book = scratch.open_as(original);
-        let journey = walk(&scratch, &book);
-        logs.push(history_len(&scratch));
-        journey.assert_every_point_restores(&scratch, &book, &format!("{original:?}"));
-        drop(book);
-        let reopened = scratch.open_as(original);
-        journey.assert_every_point_restores(&scratch, &reopened, &format!("{original:?} reopened"));
-    }
-    assert!(
-        logs[1] * 2 < logs[0],
-        "deltas are not smaller than whole copies: {logs:?}"
-    );
+    let scratch = Scratch::new("history-only-journey");
+    scratch.place(&fixture(SMALL));
+    let book = scratch.open();
+    let journey = walk(&scratch, &book);
+    journey.assert_every_point_restores(&scratch, &book, "open");
+    drop(book);
+    let reopened = scratch.open();
+    journey.assert_every_point_restores(&scratch, &reopened, "reopened");
 }
 
 #[test]
@@ -126,7 +104,7 @@ fn a_save_whose_history_cannot_be_written_is_refused_and_the_book_is_left_alone(
     ] {
         let scratch = Scratch::new("history-only-refused");
         let path = scratch.place(&fixture(SMALL));
-        let book = scratch.open_as(Original::FromHistory);
+        let book = scratch.open();
         edit_first_chapter(&book, "QQQKEPT");
         let before = fs::read(&path).unwrap();
         let points = book.history().unwrap().len();
@@ -157,7 +135,7 @@ fn a_save_whose_history_cannot_be_written_is_refused_and_the_book_is_left_alone(
 fn pruning_keeps_every_kept_point_restoring_through_chains_that_end_at_the_book() {
     let scratch = Scratch::new("history-only-prune");
     scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let journey = walk(&scratch, &book);
     let kept: Vec<(PointId, Entries)> = journey
         .points
@@ -169,7 +147,7 @@ fn pruning_keeps_every_kept_point_restoring_through_chains_that_end_at_the_book(
     assert!(pruned.points > 0);
     assert!(pruned.bytes_after < pruned.bytes_before);
     drop(book);
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     Journey { points: kept }.assert_every_point_restores(&scratch, &book, "pruned");
 }
 
@@ -189,7 +167,7 @@ fn other_copy(scratch: &Scratch, marker: &str) -> (Scratch, PathBuf) {
 fn a_copy_put_in_place_by_replace_with_keeps_every_point_restoring() {
     let scratch = Scratch::new("history-only-swap");
     scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let mut journey = walk(&scratch, &book);
     let (elsewhere, incoming) = other_copy(&scratch, "QQQSYNCED");
     let before = entries_of(&scratch.book_path());
@@ -209,7 +187,7 @@ fn a_copy_put_in_place_by_replace_with_keeps_every_point_restoring() {
     edit_chapter(&book, 1, "QQQAFTER");
     journey.assert_every_point_restores(&scratch, &book, "swapped");
     drop(book);
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     journey.assert_every_point_restores(&scratch, &book, "swapped and reopened");
 }
 
@@ -217,7 +195,7 @@ fn a_copy_put_in_place_by_replace_with_keeps_every_point_restoring() {
 fn a_crash_between_keeping_the_outgoing_copy_and_the_swap_is_finished_by_the_next_call() {
     let scratch = Scratch::new("history-only-swap-crash");
     scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let mut journey = walk(&scratch, &book);
     let points = book.history().unwrap().len();
     drop(book);
@@ -229,7 +207,6 @@ fn a_crash_between_keeping_the_outgoing_copy_and_the_swap_is_finished_by_the_nex
             KEY,
             &scratch.book_path(),
             &incoming,
-            Original::FromHistory,
         )
     };
     fail_at(Step::OutgoingKept);
@@ -243,7 +220,7 @@ fn a_crash_between_keeping_the_outgoing_copy_and_the_swap_is_finished_by_the_nex
     );
     assert_eq!(
         scratch
-            .open_as(Original::FromHistory)
+            .open()
             .history()
             .unwrap()
             .len(),
@@ -257,7 +234,7 @@ fn a_crash_between_keeping_the_outgoing_copy_and_the_swap_is_finished_by_the_nex
         &entries_of(&elsewhere.book_path()),
         "the new copy",
     );
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let listed = book.history().unwrap();
     assert_eq!(listed.len(), points + 1);
     assert!(book.history_changes(listed[0].id).unwrap().complete);
@@ -269,7 +246,7 @@ fn a_crash_between_keeping_the_outgoing_copy_and_the_swap_is_finished_by_the_nex
 fn an_outside_write_while_the_outgoing_copy_is_kept_stops_the_swap() {
     let scratch = Scratch::new("history-only-swap-outside");
     scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     walk(&scratch, &book);
     let (_elsewhere, incoming) = other_copy(&scratch, "QQQSYNCED");
     let path = scratch.book_path();
@@ -289,32 +266,10 @@ fn an_outside_write_while_the_outgoing_copy_is_kept_stops_the_swap() {
 }
 
 #[test]
-fn a_swap_keeps_the_original_backup_and_its_ledger_with_a_copy() {
-    let scratch = Scratch::new("copy-swap-ledger");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::Copy);
-    edit_chapter(&book, 1, "QQQFIRST");
-    let (_elsewhere, incoming) = other_copy(&scratch, "QQQSYNCED");
-    book.replace_with(&incoming).unwrap();
-    drop(book);
-    let book = scratch.open_as(Original::Copy);
-    assert!(matches!(
-        book.backup_status().unwrap(),
-        BackupStatus::Valid { .. }
-    ));
-    book.revert(RevertTarget::WholeBook).unwrap();
-    assert_same(
-        &entries_of(&scratch.book_path()),
-        &entries_of(&fixture(SMALL)),
-        "the original",
-    );
-}
-
-#[test]
 fn a_copy_swapped_in_without_warning_fails_point_by_point_and_never_writes_wrong_text() {
     let scratch = Scratch::new("history-only-foreign");
     scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let journey = walk(&scratch, &book);
     drop(book);
     let fits = || crate::storage::history_fits(&scratch.data(), KEY, &scratch.book_path()).unwrap();
@@ -322,7 +277,7 @@ fn a_copy_swapped_in_without_warning_fails_point_by_point_and_never_writes_wrong
     let (_elsewhere, incoming) = other_copy(&scratch, "QQQFOREIGN");
     fs::rename(&incoming, scratch.book_path()).unwrap();
     assert!(!fits());
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let mut refused = 0;
     for (id, expected) in &journey.points {
         let before = entries_of(&scratch.book_path());
@@ -355,7 +310,7 @@ fn a_real_kill_at_every_step_of_a_history_only_save_leaves_a_restorable_book() {
     let source = fs::read(fixture(SMALL)).unwrap();
     let probe = Scratch::new("history-only-trace");
     fs::write(probe.book_path(), &source).unwrap();
-    let book = probe.open_as(Original::FromHistory);
+    let book = probe.open();
     edit_first_chapter(&book, "QQQFIRST");
     let after_first = fs::read(probe.book_path()).unwrap();
     let trace = recording();
@@ -369,17 +324,17 @@ fn a_real_kill_at_every_step_of_a_history_only_save_leaves_a_restorable_book() {
         let name = step_name(step);
         let scratch = Scratch::new("history-only-kill");
         fs::write(scratch.book_path(), &source).unwrap();
-        let book = scratch.open_as(Original::FromHistory);
+        let book = scratch.open();
         edit_first_chapter(&book, "QQQFIRST");
         drop(book);
-        let mut child = spawn_child_as(&scratch, &name, "QQQSECOND", "history");
+        let mut child = spawn_child(&scratch, &name, 1, "QQQSECOND");
         kill_when_at_sentinel(&scratch, &mut child, &name);
         let on_disk = fs::read(scratch.book_path()).unwrap();
         assert!(
             on_disk == after_first || on_disk == after_second,
             "{name}: the book is neither the old nor the new file"
         );
-        let book = scratch.open_as(Original::FromHistory);
+        let book = scratch.open();
         assert_eq!(scratch.stray_temps(), 0, "{name}");
         let points = book.history().unwrap();
         let oldest = points.last().unwrap().id;
@@ -423,7 +378,7 @@ fn copies_in(scratch: &Scratch) -> usize {
 fn without_a_copy_put_back_the_original_restores_the_oldest_point() {
     let scratch = Scratch::new("history-only-original");
     let path = scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     assert!(matches!(book.backup_status().unwrap(), BackupStatus::None));
     assert_eq!(
         book.revert(RevertTarget::WholeBook)
@@ -458,32 +413,32 @@ fn without_a_copy_put_back_the_original_restores_the_oldest_point() {
 
 #[test]
 fn pruning_without_a_copy_keeps_the_oldest_point_and_folds_the_rest_into_it() {
-    for original in [Original::Copy, Original::FromHistory] {
-        let scratch = Scratch::new("history-only-prune-oldest");
-        scratch.place(&fixture(SMALL));
-        let book = scratch.open_as(original);
-        for marker in ["QQQONE", "QQQTWO", "QQQTHREE", "QQQFOUR"] {
-            edit_chapter(&book, 0, marker);
-            edit_chapter(&book, 1, marker);
-        }
-        let pruned = book.prune_history(later_than_now(), false).unwrap();
-        assert!(pruned.points > 0, "{original:?}");
-        drop(book);
-        let book = scratch.open_as(original);
-        let oldest = book.history().unwrap().pop().unwrap();
-        book.restore_point(oldest.id, RevertTarget::WholeBook)
-            .unwrap();
-        let restored = entries_of(&scratch.book_path());
-        let reached = differing(&restored, &entries_of(&fixture(SMALL))).is_empty();
-        assert_eq!(reached, original == Original::FromHistory, "{original:?}");
+    let scratch = Scratch::new("history-only-prune-oldest");
+    scratch.place(&fixture(SMALL));
+    let book = scratch.open();
+    for marker in ["QQQONE", "QQQTWO", "QQQTHREE", "QQQFOUR"] {
+        edit_chapter(&book, 0, marker);
+        edit_chapter(&book, 1, marker);
     }
+    let pruned = book.prune_history(later_than_now(), false).unwrap();
+    assert!(pruned.points > 0);
+    drop(book);
+    let book = scratch.open();
+    let oldest = book.history().unwrap().pop().unwrap();
+    book.restore_point(oldest.id, RevertTarget::WholeBook)
+        .unwrap();
+    assert_same(
+        &entries_of(&scratch.book_path()),
+        &entries_of(&fixture(SMALL)),
+        "the oldest point after pruning",
+    );
 }
 
 #[test]
 fn a_damaged_version_is_named_and_nothing_is_written() {
     let scratch = Scratch::new("history-only-damaged");
     let path = scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let target = editable_chapters(&book.read())[0].name.clone();
     edit_chapter(&book, 0, "QQQONE");
     drop(book);
@@ -495,7 +450,7 @@ fn a_damaged_version_is_named_and_nothing_is_written() {
     bytes[20] ^= 0xff;
     fs::write(&log, bytes).unwrap();
     let before = fs::read(&path).unwrap();
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let error = book.revert(RevertTarget::WholeBook).unwrap_err();
     assert!(error.user_message().contains(target.as_str()), "{error:?}");
     assert_eq!(fs::read(&path).unwrap(), before);
@@ -503,39 +458,10 @@ fn a_damaged_version_is_named_and_nothing_is_written() {
 }
 
 #[test]
-fn an_old_copy_is_released_only_when_the_oldest_point_rebuilds_it() {
-    let scratch = Scratch::new("history-only-release");
-    let path = scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::Copy);
-    edit_chapter(&book, 0, "QQQONE");
-    edit_chapter(&book, 1, "QQQTWO");
-    drop(book);
-    assert_eq!(copies_in(&scratch), 1);
-    let book = scratch.open_as(Original::FromHistory);
-    assert!(book.release_original_copy().unwrap() > 0);
-    assert_eq!(copies_in(&scratch), 0);
-    book.revert(RevertTarget::WholeBook).unwrap();
-    assert_same(&entries_of(&path), &entries_of(&fixture(SMALL)), "released");
-
-    let scratch = Scratch::new("history-only-keep-copy");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::Copy);
-    for marker in ["QQQONE", "QQQTWO", "QQQTHREE"] {
-        edit_chapter(&book, 0, marker);
-    }
-    book.prune_history(later_than_now(), false).unwrap();
-    drop(book);
-    let released =
-        crate::storage::release_original_copy(&scratch.data(), KEY, &scratch.book_path()).unwrap();
-    assert_eq!(released, 0);
-    assert_eq!(copies_in(&scratch), 1);
-}
-
-#[test]
 fn a_whole_book_put_back_rebuilds_thousands_of_chapters_exactly() {
     let scratch = Scratch::new("history-only-thousands");
     let path = scratch.place(&fixture("large-h1-p"));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let chapters = editable_chapters(&book.read()).len();
     assert!(chapters >= 6000);
     retitle_every_chapter(&book, "QQQALL");
@@ -552,7 +478,7 @@ fn a_whole_book_put_back_rebuilds_thousands_of_chapters_exactly() {
 fn a_damaged_version_among_thousands_is_named_and_nothing_is_written() {
     let scratch = Scratch::new("history-only-thousands-damaged");
     let path = scratch.place(&fixture("large-h1-p"));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     retitle_every_chapter(&book, "QQQALL");
     drop(book);
     let log = scratch
@@ -563,7 +489,7 @@ fn a_damaged_version_among_thousands_is_named_and_nothing_is_written() {
     bytes[middle] ^= 0xff;
     fs::write(&log, bytes).unwrap();
     let before = fs::read(&path).unwrap();
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let error = book.revert(RevertTarget::WholeBook).unwrap_err();
     assert!(
         error
@@ -632,7 +558,7 @@ fn a_damaged_point_is_reported_and_never_puts_back_a_later_point() {
         let label = format!("point {which} of {saves}");
         let scratch = Scratch::new("history-only-lost-point");
         let path = scratch.place(&fixture(SMALL));
-        let book = scratch.open_as(Original::FromHistory);
+        let book = scratch.open();
         for (round, marker) in ["QQQONE", "QQQTWO", "QQQTHREE"]
             .into_iter()
             .take(saves)
@@ -645,14 +571,14 @@ fn a_damaged_point_is_reported_and_never_puts_back_a_later_point() {
         drop(book);
         damage_record(&scratch, which);
         let before = fs::read(&path).unwrap();
-        let book = scratch.open_as(Original::FromHistory);
+        let book = scratch.open();
         assert_eq!(book.history().unwrap().len(), saves - 1, "{label}");
         assert_damage_reported(&book, &label);
         assert_eq!(fs::read(&path).unwrap(), before, "{label}");
         edit_chapter(&book, 1, "QQQAFTER");
         drop(book);
         assert_damage_reported(
-            &scratch.open_as(Original::FromHistory),
+            &scratch.open(),
             &format!("{label}, after another save"),
         );
     }
@@ -662,7 +588,7 @@ fn a_damaged_point_is_reported_and_never_puts_back_a_later_point() {
 fn a_damaged_record_of_a_save_that_never_landed_is_not_reported() {
     let scratch = Scratch::new("history-only-lost-unlanded");
     let path = scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     edit_chapter(&book, 0, "QQQONE");
     fail_at(Step::StampRechecked);
     let target = editable_chapters(&book.read()).swap_remove(1);
@@ -673,7 +599,7 @@ fn a_damaged_record_of_a_save_that_never_landed_is_not_reported() {
     drop(book);
     assert_eq!(record_frames(&scratch).len(), 3);
     damage_record(&scratch, 1);
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     assert!(book.original_point().unwrap().is_some());
     book.revert(RevertTarget::WholeBook).unwrap();
     assert_same(&entries_of(&path), &entries_of(&fixture(SMALL)), "put back");
@@ -683,21 +609,21 @@ fn a_damaged_record_of_a_save_that_never_landed_is_not_reported() {
 fn a_damaged_record_of_a_swap_before_any_save_is_reported() {
     let scratch = Scratch::new("history-only-lost-swap");
     let path = scratch.place(&fixture(SMALL));
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     let (_elsewhere, incoming) = other_copy(&scratch, "QQQSYNCED");
     book.replace_with(&incoming).unwrap();
     assert!(book.original_point().unwrap().is_some());
     drop(book);
     damage_record(&scratch, 0);
     let before = fs::read(&path).unwrap();
-    let book = scratch.open_as(Original::FromHistory);
+    let book = scratch.open();
     assert!(book.history().unwrap().is_empty());
     assert_damage_reported(&book, "swap");
     assert_eq!(fs::read(&path).unwrap(), before);
     edit_chapter(&book, 1, "QQQAFTER");
     drop(book);
     assert_damage_reported(
-        &scratch.open_as(Original::FromHistory),
+        &scratch.open(),
         "swap, after a save",
     );
 }

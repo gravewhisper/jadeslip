@@ -48,7 +48,7 @@ mod proofs_render;
 mod common;
 
 pub use anchor::{Anchor, AnchorResolution};
-pub use backup::{BackupStatus, Original, RevertTarget, resolve_identity};
+pub use backup::{BackupStatus, RevertTarget, resolve_identity};
 pub use book::{BookSummary, ChapterRow, Extracted, LinkTarget, Reader, RenderedChapter, Resource};
 pub use canon::proof;
 pub use chapter::VisibleText;

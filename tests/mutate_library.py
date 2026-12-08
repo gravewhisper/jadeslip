@@ -6,6 +6,7 @@ ANCHOR = "crates/core/src/anchor.rs"
 LIBRARY = "crates/core/src/library.rs"
 LINKS = "crates/core/src/manage/links.rs"
 COMMIT = "crates/core/src/commit.rs"
+COMMIT_HISTORY = "crates/core/src/commit/history.rs"
 BACKUP = "crates/core/src/backup.rs"
 SESSION = "app/src/session.rs"
 APP_LIBRARY = "app/src/library.rs"
@@ -38,7 +39,7 @@ MUTATIONS = [
     ("a mark at the top detaches on a rename", ANCHOR, "if anchor.vis_hint == 0 && anchor.prefix.is_empty() {", "if false {", CORE, "anchor::tests::a_mark_at_the_top"),
     ("a raw file name panics the shelf", LIBRARY, '#[serde(with = "path_text")]\n', "", CORE, "library::tests::a_file_name"),
     ("a bad record is dropped with no copy", LIBRARY, "if lost_some {\n                        let _ = fs::copy(&path, damaged_path(&path));\n                    }\n                    *records = fresh;", "let _ = lost_some;\n                    *records = fresh;", CORE, "library::tests::a_record_that"),
-    ("the contents page reverts alone", COMMIT, "if is_package {", "if false {", CORE, "manage::tests::the_contents_page"),
+    ("the contents page reverts alone", COMMIT_HISTORY, "if is_package {", "if false {", CORE, "manage::tests::the_contents_page"),
     ("a quote in an id breaks the tag", LINKS, """raw.replace('"', "&quot;")""", "raw.to_owned()", CORE, "manage::tests::delete_unwraps"),
     ("a book switch keeps old questions", MAIN, "  if (chapters.isAsking()) chapters.cancelAsking();\n  if (revert.isAsking()) revert.cancel();\n", "", APP, "a_book_switch"),
     ("the picker lets keys through", MAIN, "if (picking || duplicate ||", "if (duplicate ||", APP, "a_book_switch"),
@@ -55,13 +56,12 @@ MUTATIONS = [
     ("undo skips the linking chapters", COMMIT, "writes.push((name, now));", "let _ = (name, now);", CORE, "manage::tests::unwrap_then_undo"),
     ("undo overwrites a later edit", LINKS, "if crc32fast::hash(current) != self.after_crc {", "if false {", CORE, "manage::tests::an_edit_after"),
     ("an out of order undo brings a dangling link", COMMIT, "for (name, bytes) in &mut plan.added {", "for (name, bytes) in plan.added.iter_mut().take(0) {", CORE, "manage::tests::undoing_out_of_order"),
-    ("a chapter revert brings a dangling link", COMMIT, "if let Some(unwrapped) = unwrap_links(&bytes, &name, &gone, &self.limits)? {", "if let Some(unwrapped) = unwrap_links(&bytes, &name, &BTreeSet::new(), &self.limits)? {", CORE, "manage::tests::reverting_a_linking"),
+    ("a chapter revert brings a dangling link", COMMIT_HISTORY, "Ok(match unwrap_links(&bytes, name, &gone, &self.limits)? {", "Ok(match unwrap_links(&bytes, name, &BTreeSet::new(), &self.limits)? {", CORE, "manage::tests::reverting_a_linking"),
     ("an id on a link is lost", LINKS, ".find(|attr| attr.name == \"id\")", ".find(|attr| attr.name == \"never\")", CORE, "manage::tests::delete_unwraps"),
     ("a link keeps its closing tag", LINKS, "                if let Some(at) = found\n                    && let Some(text) = held.remove(at).close_as\n", "                if let Some(at) = found\n                    && false\n                    && let Some(text) = held.remove(at).close_as\n", CORE, "manage::tests::delete_unwraps"),
     ("the link fix does not check the text", LINKS, "if after.text.as_str() != model.text.as_str() {", "if false && after.text.as_str() != model.text.as_str() {", CORE, "manage::tests::delete_unwraps"),
     ("gbk is not kept through unwrap", LINKS, "let (bytes, warnings) = finish_bytes(&model, edits);", "let bytes = crate::markup::splice(&model.source, edits).into_bytes();\n    let warnings = Vec::new();", CORE, "manage::tests::a_gbk"),
     ("a mismatched backup is offered", BACKUP, ".filter(|slot| slot.ledger.matches(current))", ".filter(|_| true)", APP, "a_leftover"),
-    ("a damaged backup is offered", BACKUP, ".find(|slot| original == Original::FromHistory || slot.open_verified().is_ok())?;", ".next()?;", APP, "a_leftover"),
     ("launch opens the last book", SESSION, "None => Opening::NoBook,", "None => {\n                    if let Some((_, entry)) = opener.library().ok().and_then(|library| library.shelf().pop()) {\n                        let _ = opener.open_path(&entry.path, false);\n                    }\n                    Opening::NoBook\n                }", APP, "launch_opens_no_epub"),
     ("the shelf reads each book at launch", APP_LIBRARY, "    library\n        .shelf()\n        .into_iter()\n        .map(|(key, entry)| ShelfRow {", "    library\n        .shelf()\n        .into_iter()\n        .inspect(|(_, entry)| {\n            let _ = std::fs::read(&entry.path);\n        })\n        .map(|(key, entry)| ShelfRow {", APP, "launch_opens_no_epub"),
     ("a new UI file is not served", SCHEMES, "    (\n        \"shelf-model.js\",\n        \"text/javascript; charset=utf-8\",\n        include_bytes!(\"../ui/shelf-model.js\"),\n    ),\n", "", APP, "launch_opens_no_epub"),

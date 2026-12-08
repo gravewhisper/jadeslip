@@ -1,5 +1,5 @@
 use super::history::Cause;
-use super::{Book, CommitReport, Payload};
+use super::{Book, CommitReport};
 use crate::Error;
 use crate::manage::{
     BookDetails, CoverChange, CoverFacts, PackageChanges, check_after, cover_facts, encode_text,
@@ -79,13 +79,7 @@ impl Book {
                 .collect(),
             delta: plan.delta,
         };
-        let mut report = self.commit(
-            &mut state,
-            &head,
-            Payload::Rewrite(&mut changes),
-            None,
-            Cause::Save,
-        )?;
+        let mut report = self.commit(&mut state, &head, &mut changes, None, Cause::Save)?;
         report.warnings.append(&mut warnings);
         Ok(report)
     }

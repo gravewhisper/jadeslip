@@ -149,7 +149,6 @@ fn clean(session: &Session, cutoff_ms: u64, dry_run: bool, open: OpenBook) -> Re
                 &entry.path,
                 cutoff_ms,
                 dry_run,
-                library.original(),
             ) {
                 Ok(Pruning::Done(pruned)) => Some(pruned),
                 Ok(Pruning::Skipped) | Err(_) => None,
@@ -235,7 +234,7 @@ pub fn storage_info(session: State<'_, Session>) -> Result<StorageInfo, String> 
                 open: open == Some(key),
                 book,
                 history: found.map_or(0, |usage| usage.history),
-                other: found.map_or(0, |usage| usage.backup + usage.other),
+                other: found.map_or(0, |usage| usage.other),
                 points: count.automatic,
                 named: count.named,
             }

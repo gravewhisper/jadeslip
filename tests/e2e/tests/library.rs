@@ -1929,7 +1929,6 @@ fn covers_show_on_the_shelf_and_books_without_one_keep_their_look() {
     shelve(&data, &[&three, &plain]);
     jadeslip_core::Library::open(jadeslip_core::LibraryConfig {
         data_dir: data.clone(),
-        original: jadeslip_core::Original::Copy,
     })
     .unwrap()
     .add_to_shelf(&two)
@@ -2004,7 +2003,6 @@ const COVERS_SHOWN: &str = r"(async()=>{
 fn shelf_of_books(dir: &Path, data: &Path) -> Vec<PathBuf> {
     let library = jadeslip_core::Library::open(jadeslip_core::LibraryConfig {
         data_dir: data.to_owned(),
-        original: jadeslip_core::Original::Copy,
     })
     .unwrap();
     (0..SHELF_BOOKS)
@@ -2413,7 +2411,6 @@ fn an_old_shelf_is_copied_in_on_launch_and_nothing_outside_changes() {
     let gone = copy_of("toc-ncx-only", &dir, "gone.epub");
     let core = jadeslip_core::Library::open(jadeslip_core::LibraryConfig {
         data_dir: data.clone(),
-        original: jadeslip_core::Original::Copy,
     })
     .unwrap();
     let key = |path: &Path| jadeslip_core::key_hex(core.key_of_file(path).unwrap());
@@ -2538,7 +2535,6 @@ fn managed_library_screenshots() {
     let loose = copy_of("toc-ncx-only", &dir, "loose.epub");
     let core = jadeslip_core::Library::open(jadeslip_core::LibraryConfig {
         data_dir: data.clone(),
-        original: jadeslip_core::Original::Copy,
     })
     .unwrap();
     let records: serde_json::Map<String, Value> = [(&large, 3), (&small, 1), (&covered, 2)]

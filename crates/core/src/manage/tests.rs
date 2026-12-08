@@ -1,5 +1,4 @@
 use super::*;
-use crate::backup::hash_of;
 use crate::common::fixture;
 use crate::zip::ZipIndex;
 use crate::{
@@ -9,7 +8,7 @@ use crate::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -132,6 +131,23 @@ fn records_of(bytes: &[u8]) -> BTreeMap<EntryName, Vec<u8>> {
         .map(|entry| {
             let range = entry.record.start as usize..entry.record.end as usize;
             (entry.name.clone(), bytes[range].to_vec())
+        })
+        .collect()
+}
+
+fn entries_of(path: &Path) -> BTreeMap<EntryName, Vec<u8>> {
+    let bytes = fs::read(path).unwrap();
+    let index = ZipIndex::parse(&Mem(&bytes), &DEFAULT_LIMITS).unwrap();
+    index
+        .entries()
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.clone(),
+                index
+                    .read_entry(&Mem(&bytes), entry, &DEFAULT_LIMITS)
+                    .unwrap(),
+            )
         })
         .collect()
 }
@@ -334,8 +350,7 @@ fn random_op(book: &Book, rng: &mut Rng, undo: &mut Vec<DeletedId>, serial: &mut
 fn run_sequence(source: &Path, label: &str, steps: u32, seed: u64) -> Tally {
     let scratch = Scratch::new("seq");
     let book = scratch.place(source);
-    let original = fs::read(scratch.book()).unwrap();
-    let original_hash = hash_of(&File::open(scratch.book()).unwrap()).unwrap();
+    let original = entries_of(&scratch.book());
     let identity = book.identity();
     let baseline = structure(&scratch.book());
     let baseline_problems = strings(&baseline["problems"]);
@@ -594,14 +609,9 @@ fn run_sequence(source: &Path, label: &str, steps: u32, seed: u64) -> Tally {
         );
         again.revert(RevertTarget::WholeBook).unwrap();
         assert_eq!(
-            hash_of(&File::open(scratch.book()).unwrap()).unwrap(),
-            original_hash,
-            "{label}: revert did not restore the hash"
-        );
-        assert_eq!(
-            fs::read(scratch.book()).unwrap(),
+            entries_of(&scratch.book()),
             original,
-            "{label}: revert bytes"
+            "{label}: revert entries"
         );
         assert_eq!(again.identity(), identity, "{label}: identity after revert");
     }
@@ -1374,6 +1384,7 @@ fn a_real_kill_at_every_step_of_an_op_leaves_old_or_new_and_recovery_converges()
     use std::sync::{Arc, Mutex};
     let source = fixture("toc-nav-only");
     let original = fs::read(&source).unwrap();
+    let original_entries = entries_of(&source);
     for op_name in ["delete", "add", "move", "rename", "undo"] {
         let prepare = |scratch: &Scratch| -> Vec<u8> {
             fs::write(scratch.book(), &original).unwrap();
@@ -1493,8 +1504,8 @@ fn a_real_kill_at_every_step_of_an_op_leaves_old_or_new_and_recovery_converges()
             assert_eq!(reopened.read().rows().len(), rows + 1);
             reopened.revert(RevertTarget::WholeBook).unwrap();
             assert_eq!(
-                fs::read(scratch.book()).unwrap(),
-                original,
+                entries_of(&scratch.book()),
+                original_entries,
                 "{op_name} {name}: revert"
             );
             let stray = fs::read_dir(&scratch.0)
@@ -2043,7 +2054,7 @@ fn calibre_opens_every_result_and_converts_a_sample() {
 fn a_whole_book_revert_clears_the_restore_list() {
     let scratch = Scratch::new("clear");
     let book = scratch.place(&fixture("toc-nav-only"));
-    let original = fs::read(scratch.book()).unwrap();
+    let original = entries_of(&scratch.book());
     book.manage(
         ChapterOp::Delete {
             chapter: ChapterIx(1),
@@ -2052,7 +2063,7 @@ fn a_whole_book_revert_clears_the_restore_list() {
     )
     .unwrap();
     book.revert(RevertTarget::WholeBook).unwrap();
-    assert_eq!(fs::read(scratch.book()).unwrap(), original);
+    assert_eq!(entries_of(&scratch.book()), original);
     book.manage(
         ChapterOp::Add {
             after: None,
@@ -2811,12 +2822,14 @@ fn reverting_a_linking_chapter_cannot_bring_back_a_dangling_link() {
         .manage(ChapterOp::Delete { chapter: row }, None)
         .unwrap();
     assert_eq!(made.body(0), format!("<p>x <a href=\"{kept}\">y</a></p>"));
-    let plain = fresh
+    fresh
         .revert(RevertTarget::Chapter(made.names[0].clone()))
         .unwrap();
+    assert_eq!(made.dangling(), 0);
     assert_eq!(
-        plain.bytes_written, 0,
-        "unwrapped bytes already match, so nothing is written"
+        made.body(0),
+        format!("<p>x <a href=\"{kept}\">y</a></p>"),
+        "the link to the deleted chapter stays unwrapped"
     );
     let text = format!("{LINK_HEAD}<p>edited away</p>{LINK_TAIL}");
     fresh

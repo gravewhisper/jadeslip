@@ -4,8 +4,9 @@ use crate::commit::seam::{Step, install};
 use crate::common::{fixture, tiny_book, truth};
 use crate::{BlockChange, BlockEdits, BlockIx, BookKey, DEFAULT_LIMITS, Extracted, RevertTarget};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use std::fs;
+use crate::zip::ZipIndex;
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicU32;
@@ -54,6 +55,20 @@ impl Place {
     fn hash(&self) -> [u8; 32] {
         Sha256::digest(fs::read(self.book_path()).unwrap()).into()
     }
+}
+
+fn entries_of(path: &Path) -> BTreeMap<String, Vec<u8>> {
+    let file = File::open(path).unwrap();
+    let zip = ZipIndex::parse(&file, &DEFAULT_LIMITS).unwrap();
+    zip.entries()
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.as_str().to_owned(),
+                zip.read_entry(&file, entry, &DEFAULT_LIMITS).unwrap(),
+            )
+        })
+        .collect()
 }
 
 impl Drop for Place {
@@ -524,9 +539,6 @@ fn an_injected_failure_at_every_commit_step_leaves_the_file_unchanged() {
         ]
     };
     let mut steps = vec![
-        Step::BackupCopied,
-        Step::BackupSynced,
-        Step::BackupRenamed,
         Step::TempCreated,
         Step::TempWriting,
         Step::TempWritten,
@@ -618,12 +630,12 @@ fn cancel_stops_a_preview() {
 #[test]
 fn whole_book_revert_returns_the_exact_original_after_apply() {
     let (place, book) = Place::copy_of("revert", "images-mixed");
-    let hash = place.hash();
+    let original = entries_of(&place.book_path());
     let shown = preview(&book, &plain("the", "THE"));
     assert!(apply(&book, &shown, &[]).changes > 0);
-    assert_ne!(place.hash(), hash);
+    assert_ne!(entries_of(&place.book_path()), original);
     book.revert(RevertTarget::WholeBook).unwrap();
-    assert_eq!(place.hash(), hash);
+    assert_eq!(entries_of(&place.book_path()), original);
 }
 
 #[test]
@@ -912,12 +924,7 @@ fn a_real_kill_at_every_step_of_apply_leaves_old_or_new_and_recovery_converges()
             Step::LedgerDirSynced(stage),
         ]
     };
-    let mut steps = vec![
-        Step::BackupCopied,
-        Step::BackupSynced,
-        Step::BackupRenamed,
-        Step::BackupDirSynced,
-    ];
+    let mut steps = vec![Step::BackupDirSynced];
     steps.extend(ledger(Created));
     steps.extend([
         Step::TempCreated,
@@ -935,6 +942,7 @@ fn a_real_kill_at_every_step_of_apply_leaves_old_or_new_and_recovery_converges()
         .unwrap();
     let (reference, book) = Place::copy_of("kill-reference", "images-mixed");
     let old = fs::read(reference.book_path()).unwrap();
+    let old_entries = entries_of(&reference.book_path());
     apply(&book, &preview(&book, &plain(KILL_TERM, KILL_NEW)), &[]);
     let new = fs::read(reference.book_path()).unwrap();
     assert_ne!(old, new);
@@ -1011,8 +1019,8 @@ fn a_real_kill_at_every_step_of_apply_leaves_old_or_new_and_recovery_converges()
         );
         book.revert(RevertTarget::WholeBook).unwrap();
         assert_eq!(
-            fs::read(place.book_path()).unwrap(),
-            old,
+            entries_of(&place.book_path()),
+            old_entries,
             "{name}: revert differs"
         );
     }
@@ -1291,7 +1299,7 @@ fn the_planted_junk_counts_match_the_truth_and_titles_reach_the_contents_in_one_
     let truth = truth("planted-junk");
     let clean = &truth["clean"];
     let (place, book) = Place::copy_of("clean-titles", "planted-junk");
-    let original = fs::read(place.book_path()).unwrap();
+    let original = entries_of(&place.book_path());
     let shown = preview(&book, &clean_with_titles());
     for (rule, key) in [
         (CleanRule::Watermark, "watermark"),
@@ -1366,7 +1374,7 @@ fn the_planted_junk_counts_match_the_truth_and_titles_reach_the_contents_in_one_
     book.restore_point(points[0].id, RevertTarget::WholeBook)
         .unwrap();
     assert_eq!(labels(&book), before);
-    assert_eq!(fs::read(place.book_path()).unwrap(), original);
+    assert_eq!(entries_of(&place.book_path()), original);
 }
 
 #[test]

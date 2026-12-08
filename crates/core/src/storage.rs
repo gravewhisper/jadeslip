@@ -1,15 +1,13 @@
-use crate::backup::{BookData, Original, hash_of};
+use crate::backup::{BookData, hash_of};
 use crate::commit::seam::sync_dir;
 use crate::history::{History, Pruned, RecordKind, Tip, landed};
 use crate::zip::ZipIndex;
 use crate::{Book, BookKey, DEFAULT_LIMITS, Error, parse_key};
 use std::fs::{self, File};
-use std::io;
 use std::path::Path;
 
 const BOOKS_DIR: &str = "books";
 const HISTORY_DIR: &str = "history";
-const BACKUPS_DIR: &str = "backups";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pruning {
@@ -27,7 +25,6 @@ pub struct StorageUsage {
 pub struct BookUsage {
     pub key: BookKey,
     pub history: u64,
-    pub backup: u64,
     pub other: u64,
 }
 
@@ -57,12 +54,10 @@ fn tree_bytes(path: &Path) -> u64 {
 
 fn book_usage(root: &Path, key: BookKey) -> BookUsage {
     let history = tree_bytes(&root.join(HISTORY_DIR));
-    let backup = tree_bytes(&root.join(BACKUPS_DIR));
     BookUsage {
         key,
         history,
-        backup,
-        other: tree_bytes(root).saturating_sub(history + backup),
+        other: tree_bytes(root).saturating_sub(history),
     }
 }
 
@@ -119,7 +114,6 @@ pub fn prune_closed(
     book: &Path,
     cutoff_ms: u64,
     dry_run: bool,
-    original: Original,
 ) -> Result<Pruning, Error> {
     let data = BookData::new(data_dir, key);
     if !data.root().join(HISTORY_DIR).exists() {
@@ -139,9 +133,9 @@ pub fn prune_closed(
     let (Ok(current), Ok(zip)) = (hash_of(&file), ZipIndex::parse(&file, &DEFAULT_LIMITS)) else {
         return Ok(Pruning::Skipped);
     };
-    let tip = (original == Original::FromHistory).then(|| Tip::new(&zip, &file, &DEFAULT_LIMITS));
+    let tip = Tip::new(&zip, &file, &DEFAULT_LIMITS);
     History::new(data.root())
-        .prune(current, cutoff_ms, dry_run, tip.as_ref(), original)
+        .prune(current, cutoff_ms, dry_run, Some(&tip))
         .map(Pruning::Done)
 }
 
@@ -150,27 +144,8 @@ pub fn replace_book(
     key: BookKey,
     book: &Path,
     incoming: &Path,
-    original: Original,
 ) -> Result<(), Error> {
-    Book::open_with(book, data_dir, DEFAULT_LIMITS, original, |_| key)?.replace_with(incoming)
-}
-
-pub fn release_original_copy(data_dir: &Path, key: BookKey, book: &Path) -> Result<u64, Error> {
-    if !BookData::new(data_dir, key)
-        .root()
-        .join(BACKUPS_DIR)
-        .exists()
-    {
-        return Ok(0);
-    }
-    Book::open_with(
-        book,
-        data_dir,
-        DEFAULT_LIMITS,
-        Original::FromHistory,
-        |_| key,
-    )?
-    .release_original_copy()
+    Book::open_with(book, data_dir, DEFAULT_LIMITS, |_| key)?.replace_with(incoming)
 }
 
 pub fn history_fits(data_dir: &Path, key: BookKey, book: &Path) -> Result<bool, Error> {
@@ -181,29 +156,4 @@ pub fn history_fits(data_dir: &Path, key: BookKey, book: &Path) -> Result<bool, 
     }
     let current = hash_of(&File::open(book)?)?;
     Ok(landed(records, current).reaches_current())
-}
-
-pub fn delete_backups(data_dir: &Path, key: BookKey) -> Result<u64, Error> {
-    let data = BookData::new(data_dir, key);
-    if !data.root().join(BACKUPS_DIR).exists() {
-        return Ok(0);
-    }
-    let _lock = data.lock()?;
-    remove_backups(&data)
-}
-
-pub(crate) fn remove_backups(data: &BookData) -> Result<u64, Error> {
-    let backups = data.root().join(BACKUPS_DIR);
-    let bytes = tree_bytes(&backups);
-    let removed = match fs::remove_dir_all(&backups) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => sync_dir(data.root()),
-    };
-    removed.map_err(|error| {
-        Error::Book(format!(
-            "The original backup could not be deleted. {}",
-            crate::plain_io(&error)
-        ))
-    })?;
-    Ok(bytes)
 }

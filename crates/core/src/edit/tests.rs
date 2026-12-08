@@ -3,10 +3,11 @@ use crate::canon::proof::{block_units_of, block_xml_of};
 use crate::chapter::{decode_and_model, decode_source};
 use crate::common::fixture;
 use crate::sanitize::{ResourceUrls, Sheet, sanitize};
-use crate::zip::EntryName;
+use crate::zip::{EntryName, ZipIndex};
 use crate::{Book, BookKey, ChapterIx, DEFAULT_LIMITS, Extracted, Reader};
 use proptest::prelude::*;
-use std::fs;
+use std::collections::BTreeMap;
+use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -775,6 +776,7 @@ fn a_later_launch_finds_the_backup_from_before_the_first_edit() {
     let path = scratch.0.join("book.epub");
     let data = scratch.0.join("data");
     let original = scratch.file();
+    let original_entries = entries_of(&path);
     for letter in ["x", "y"] {
         let book = Book::open_by_fingerprint(&path, &data, DEFAULT_LIMITS).unwrap();
         let (ix, rev, shown) = first_text_chapter(&book);
@@ -791,9 +793,23 @@ fn a_later_launch_finds_the_backup_from_before_the_first_edit() {
     let book = Book::open_by_fingerprint(&path, &data, DEFAULT_LIMITS).unwrap();
     book.revert(crate::RevertTarget::WholeBook).unwrap();
     assert!(
-        scratch.file() == original,
-        "the backup is the pre-edit file"
+        entries_of(&path) == original_entries,
+        "the original is the pre-edit book"
     );
+}
+
+fn entries_of(path: &Path) -> BTreeMap<String, Vec<u8>> {
+    let file = File::open(path).unwrap();
+    let zip = ZipIndex::parse(&file, &DEFAULT_LIMITS).unwrap();
+    zip.entries()
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.as_str().to_owned(),
+                zip.read_entry(&file, entry, &DEFAULT_LIMITS).unwrap(),
+            )
+        })
+        .collect()
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use super::seam::{Step, hit, sync_dir};
-use super::{Book, CommitReport, FileStamp, Payload, WriterState, no_chapter_file};
+use super::{Book, CommitReport, FileStamp, WriterState, no_chapter_file};
 use crate::backup::RevertTarget;
-use crate::backup::{Original, hash_of};
+use crate::backup::hash_of;
 use crate::book::Reader;
 use crate::chapter::decode_and_model;
 use crate::history::{
@@ -11,7 +11,6 @@ use crate::history::{
 };
 use crate::library::now_ms;
 use crate::manage::unwrap_links;
-use crate::storage::remove_backups;
 use crate::zip::{
     Changes, EntryFate, EntryName, NewEntry, Packed, RevertKind, RevertRow, Rewritten, ZipEntry,
     ZipIndex, directory_diff,
@@ -192,7 +191,8 @@ fn against_written(
 
 fn frames_of(
     head: &Reader<File>,
-    written: Option<(&Written, &Chains)>,
+    written: &Written,
+    chains: &Chains,
     names: &[EntryName],
     limits: &Limits,
 ) -> Result<Vec<Option<Frame>>, Error> {
@@ -203,10 +203,7 @@ fn frames_of(
                 return Ok(None);
             };
             let packed = head.zip().read_packed(head.source(), entry, limits)?;
-            Ok(Some(match written {
-                Some((written, chains)) => against_written(packed, name, written, chains, limits),
-                None => Frame::packed(&packed),
-            }))
+            Ok(Some(against_written(packed, name, written, chains, limits)))
         })
         .collect()
 }
@@ -214,25 +211,22 @@ fn frames_of(
 pub(super) fn start(
     history: &mut History,
     head: &Reader<File>,
-    written: Option<&Written>,
+    written: &Written,
     names: Vec<EntryName>,
     limits: &Limits,
     record: impl FnOnce(Vec<Change>) -> Record,
 ) -> Result<Staged, String> {
-    let chains = written
-        .map(|_| history.chains())
-        .transpose()
-        .map_err(|error| error.to_string())?;
-    let against = written.zip(chains.as_ref());
-    let frames = if names.len() < PARALLEL_FROM || against.is_none() {
-        frames_of(head, against, &names, limits).map_err(detail)?
+    let chains = history.chains().map_err(|error| error.to_string())?;
+    let chains = &chains;
+    let frames = if names.len() < PARALLEL_FROM {
+        frames_of(head, written, chains, &names, limits).map_err(detail)?
     } else {
         let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
         let per_thread = names.len().div_ceil(threads);
         std::thread::scope(|scope| {
             let workers: Vec<_> = names
                 .chunks(per_thread)
-                .map(|chunk| scope.spawn(move || frames_of(head, against, chunk, limits)))
+                .map(|chunk| scope.spawn(move || frames_of(head, written, chains, chunk, limits)))
                 .collect();
             workers.into_iter().try_fold(Vec::new(), |mut all, worker| {
                 all.extend(worker.join().expect("a history thread does not panic")?);
@@ -408,7 +402,7 @@ impl Book {
         }
     }
 
-    pub(super) fn revert_from_history(&self, target: RevertTarget) -> Result<CommitReport, Error> {
+    pub fn revert(&self, target: RevertTarget) -> Result<CommitReport, Error> {
         let mut state = self.lock_state();
         let _lock = self.data.lock()?;
         let head = self.read();
@@ -422,39 +416,6 @@ impl Book {
             let _ = slot.clear_deleted();
         }
         Ok(report)
-    }
-
-    pub fn release_original_copy(&self) -> Result<u64, Error> {
-        if self.original != Original::FromHistory {
-            return Ok(0);
-        }
-        let mut state = self.lock_state();
-        let _lock = self.data.lock()?;
-        let head = self.read();
-        self.check_unchanged(&mut state)?;
-        let current = self.file_hash(&mut state)?;
-        let oldest = match self.oldest(&mut state) {
-            Err(Error::HistoryDamaged) => None,
-            found => found?,
-        };
-        let tip = self.tip(&head);
-        let mut freed = 0;
-        for slot in self.data.with_copy() {
-            let Ok(copy) = slot.open_verified() else {
-                continue;
-            };
-            let Ok(copy_zip) = ZipIndex::parse(&copy, &self.limits) else {
-                continue;
-            };
-            let rebuilds = slot.ledger.base == current
-                || oldest.as_ref().is_some_and(|(_, at, _)| {
-                    rebuilds_copy(&mut state.history, &head, at, &copy_zip, tip.as_ref())
-                });
-            if rebuilds {
-                freed += slot.remove_copy()?;
-            }
-        }
-        Ok(freed)
     }
 }
 
@@ -484,18 +445,18 @@ fn rebuilt(
 fn rebuilt_all(
     history: &mut History,
     head: &Reader<File>,
-    tip_limits: Option<&Limits>,
+    limits: &Limits,
     wanted: &[(&EntryName, &BlobKey)],
 ) -> Result<Vec<Packed>, Error> {
     let versions = history.versions().ok();
     let rebuild = |chunk: &[(&EntryName, &BlobKey)]| -> Result<Vec<Packed>, Error> {
-        let tip = tip_limits.map(|limits| Tip::new(head.zip(), head.source(), limits));
+        let tip = Tip::new(head.zip(), head.source(), limits);
         chunk
             .iter()
             .map(|&(entry, key)| {
                 let packed = versions
                     .as_ref()
-                    .and_then(|versions| versions.blob(key, Lookup::at(tip.as_ref(), entry)))
+                    .and_then(|versions| versions.blob(key, Lookup::at(Some(&tip), entry)))
                     .ok_or_else(|| entry_damaged(entry))?;
                 packed
                     .clone()
@@ -519,41 +480,6 @@ fn rebuilt_all(
             all.extend(worker.join().expect("a history thread does not panic")?);
             Ok(all)
         })
-    })
-}
-
-fn rebuilds_copy(
-    history: &mut History,
-    head: &Reader<File>,
-    at: &StateAt,
-    copy: &ZipIndex,
-    tip: Option<&Tip>,
-) -> bool {
-    if !at.complete {
-        return false;
-    }
-    let names: BTreeSet<EntryName> = copy
-        .entries()
-        .iter()
-        .chain(head.zip().entries())
-        .map(|entry| entry.name.clone())
-        .chain(at.known.keys().cloned())
-        .collect();
-    names.iter().all(|name| {
-        let expected = copy.entry(name).map(|entry| (entry.crc32, entry.inflated));
-        let got = match at.version(name) {
-            Version::Now => head
-                .zip()
-                .entry(name)
-                .map(|entry| (entry.crc32, entry.inflated)),
-            Version::Then(None) => None,
-            Version::Then(Some(key)) => match rebuilt(history, &key, Lookup::at(tip, name), name) {
-                Ok(packed) => Some((packed.crc32, packed.inflated)),
-                Err(_) => return false,
-            },
-            Version::Unknown => return false,
-        };
-        got == expected
     })
 }
 
@@ -605,7 +531,7 @@ impl Book {
             Version::Then(Some(key)) => text_of(
                 state
                     .history
-                    .blob(&key, Lookup::at(tip.as_ref(), entry))?
+                    .blob(&key, Lookup::at(Some(&tip), entry))?
                     .unpack(entry.as_str())?,
                 &self.limits,
             )?,
@@ -651,8 +577,7 @@ impl Book {
                         Some(key) => wanted.push((entry, key)),
                     }
                 }
-                let limits = tip.is_some().then_some(&self.limits);
-                let packed = rebuilt_all(&mut state.history, head, limits, &wanted)?;
+                let packed = rebuilt_all(&mut state.history, head, &self.limits, &wanted)?;
                 for ((entry, _), packed) in wanted.into_iter().zip(packed) {
                     if !same_as(head.zip().entry(entry), packed.crc32, packed.inflated) {
                         targets.insert(
@@ -702,7 +627,7 @@ impl Book {
                 let packed = rebuilt(
                     &mut state.history,
                     &key,
-                    Lookup::at(tip.as_ref(), &name),
+                    Lookup::at(Some(&tip), &name),
                     &name,
                 )?;
                 if same_as(Some(now), packed.crc32, packed.inflated) {
@@ -718,13 +643,7 @@ impl Book {
         if changes.targets.is_empty() {
             return Ok(CommitReport::nothing_to_do());
         }
-        self.commit(
-            state,
-            head,
-            Payload::Rewrite(&mut changes),
-            None,
-            Cause::Restore(ix),
-        )
+        self.commit(state, head, &mut changes, None, Cause::Restore(ix))
     }
 
     pub fn prune_history(&self, cutoff_ms: u64, dry_run: bool) -> Result<Pruned, Error> {
@@ -733,14 +652,11 @@ impl Book {
         let current = self.file_hash(&mut state)?;
         let head = self.read();
         let tip = self.tip(&head);
-        state
-            .history
-            .prune(current, cutoff_ms, dry_run, tip.as_ref(), self.original)
+        state.history.prune(current, cutoff_ms, dry_run, Some(&tip))
     }
 
-    fn tip<'h>(&'h self, head: &'h Reader<File>) -> Option<Tip<'h>> {
-        (self.original == Original::FromHistory)
-            .then(|| Tip::new(head.zip(), head.source(), &self.limits))
+    fn tip<'h>(&'h self, head: &'h Reader<File>) -> Tip<'h> {
+        Tip::new(head.zip(), head.source(), &self.limits)
     }
 
     pub fn replace_with(&self, incoming: &Path) -> Result<(), Error> {
@@ -753,16 +669,11 @@ impl Book {
         let incoming_hash = hash_of(&file)?;
         let reader = Reader::open(file, self.limits)?;
         state.slot = None;
-        let mut slot = match self.original {
-            Original::FromHistory => Some(self.data.ensure(&self.path, current, self.original)?),
-            Original::Copy => self.data.find_valid(current, self.original),
-        };
+        let mut slot = self.data.ensure(&self.path, current)?;
         if incoming_hash != current {
             self.keep_outgoing(&mut state, &reader, current, incoming_hash)?;
         }
-        if let Some(slot) = &mut slot {
-            slot.set_pending(incoming_hash).map_err(not_placed)?;
-        }
+        slot.set_pending(incoming_hash).map_err(not_placed)?;
         let placed = hit(Step::OutgoingKept).map_err(not_placed).and_then(|()| {
             let unchanged = File::open(&self.path)
                 .and_then(|file| hash_of(&file))
@@ -774,13 +685,10 @@ impl Book {
             fs::rename(incoming, &self.path).map_err(not_placed)
         });
         if let Err(error) = placed {
-            if let Some(slot) = &mut slot {
-                let _ = slot.clear_pending();
-            }
+            let _ = slot.clear_pending();
             return Err(error);
         }
-        let dir_synced = sync_dir(self.path.parent().unwrap_or(Path::new(".")));
-        if let (Ok(()), Some(slot)) = (dir_synced, &mut slot) {
+        if sync_dir(self.path.parent().unwrap_or(Path::new("."))).is_ok() {
             let _ = slot.settle(incoming_hash);
         }
         state.stamp = FileStamp::of(&fs::metadata(&self.path)?);
@@ -812,13 +720,12 @@ impl Book {
             zip: incoming.zip(),
             source: incoming.source(),
         };
-        let written = (self.original == Original::FromHistory).then_some(&written);
         let rows = head.rows().len();
         let origin = self.origin_before_history(current);
         let staged = start(
             &mut state.history,
             &head,
-            written,
+            &written,
             names,
             &self.limits,
             |changes| Cause::Save.record(rows, current, incoming_hash, origin, changes, None),
@@ -828,13 +735,6 @@ impl Book {
             .history
             .finish_aside(&staged)
             .map_err(|error| kept_failed(crate::plain_io(&error).to_owned()))
-    }
-
-    pub fn delete_backups(&self) -> Result<u64, Error> {
-        let mut state = self.lock_state();
-        let _lock = self.data.lock()?;
-        state.slot = None;
-        remove_backups(&self.data)
     }
 
     fn unwrapped(

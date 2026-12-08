@@ -2,7 +2,6 @@ use super::{
     BlobKey, CHAIN, Form, HEAD_LEN, History, Index, Lookup, RECORD, Record, RecordIx, RecordKind,
     TEXT, TEXT_META_LEN, Tip, frame, landed, text, text_payload,
 };
-use crate::Original;
 use crate::commit::seam::{Step, hit, sync_dir};
 use crate::{EntryName, Error, FileHash};
 use std::borrow::Cow;
@@ -126,7 +125,7 @@ fn fold(into: &mut Record, seen: &mut HashSet<EntryName>, from: &Record) {
     into.file_after = from.file_after;
 }
 
-fn plan(records: &[Record], current: FileHash, cutoff_ms: u64, keep_oldest: bool) -> Plan {
+fn plan(records: &[Record], current: FileHash, cutoff_ms: u64) -> Plan {
     let view = landed(records, current);
     let newest = view.points.len().saturating_sub(1);
     let mut plan = Plan {
@@ -142,7 +141,7 @@ fn plan(records: &[Record], current: FileHash, cutoff_ms: u64, keep_oldest: bool
         let keep = matches!(record.kind, RecordKind::Named { .. })
             || record.at >= cutoff_ms
             || ix == newest
-            || (keep_oldest && ix == 0);
+            || ix == 0;
         if keep {
             seen = record
                 .changes
@@ -178,11 +177,8 @@ fn plan(records: &[Record], current: FileHash, cutoff_ms: u64, keep_oldest: bool
 }
 
 impl Plan {
-    fn compact(&mut self, history: &mut History, tip: Option<&Tip>, original: Original) {
-        let live = |entry: &EntryName| match original {
-            Original::Copy => None,
-            Original::FromHistory => tip.and_then(|tip| tip.key(entry)),
-        };
+    fn compact(&mut self, history: &mut History, tip: Option<&Tip>) {
+        let live = |entry: &EntryName| tip.and_then(|tip| tip.key(entry));
         let mut links = links(&self.records, &live);
         limit_chains(&mut links);
         let mut placed = HashSet::new();
@@ -387,7 +383,6 @@ impl History {
         cutoff_ms: u64,
         dry_run: bool,
         tip: Option<&Tip>,
-        original: Original,
     ) -> Result<Pruned, Error> {
         if !dry_run {
             match fs::remove_file(self.temp()) {
@@ -405,9 +400,9 @@ impl History {
             Err(error) => return Err(prune_failed(error)),
         };
         let old = self.records().map_err(prune_failed)?.to_vec();
-        let mut plan = plan(&old, current, cutoff_ms, original == Original::FromHistory);
+        let mut plan = plan(&old, current, cutoff_ms);
         if !dry_run {
-            plan.compact(self, tip, original);
+            plan.compact(self, tip);
         }
         let unchanged = Pruned {
             points: 0,

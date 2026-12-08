@@ -1,8 +1,7 @@
 use super::*;
-use crate::backup::hash_of;
 use crate::common::fixture;
-use crate::zip::{EntryFate, RecordingReader, RevertKind};
-use crate::{DEFAULT_LIMITS, Extracted, PointId, PointKind, Pruned};
+use crate::zip::{EntryFate, RevertKind};
+use crate::{DEFAULT_LIMITS, Extracted, PointId, PointKind, Pruned, RevertTarget};
 use seam::{LedgerWrite, install};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -520,9 +519,6 @@ fn first_commit_trace() -> Vec<Step> {
     };
     let mut trace = vec![
         Step::RecoveryDirSynced,
-        Step::BackupCopied,
-        Step::BackupSynced,
-        Step::BackupRenamed,
         Step::BackupDirSynced,
     ];
     trace.extend(ledger(Created));
@@ -729,15 +725,7 @@ fn a_failure_at_any_step_before_the_rename_leaves_the_book_untouched_and_no_temp
         .iter()
         .position(|step| *step == Step::BookRenamed)
         .unwrap();
-    let history_steps = [
-        Step::HistoryWriting,
-        Step::HistoryWritten,
-        Step::HistorySynced,
-    ];
-    for step in trace[..rename_at]
-        .iter()
-        .filter(|step| !history_steps.contains(step))
-    {
+    for step in &trace[..rename_at] {
         let scratch = Scratch::new("inject");
         let path = scratch.place(&fixture(SMALL));
         let original = fs::read(&path).unwrap();
@@ -912,15 +900,10 @@ fn kill_child() {
     let wanted = std::env::var("SS_KILL_STEP").unwrap();
     let wanted_hit: u32 = std::env::var("SS_KILL_HIT").unwrap().parse().unwrap();
     let sentinel = dir.join("sentinel");
-    let original = match std::env::var("SS_KILL_MODE").as_deref() {
-        Ok("history") => crate::Original::FromHistory,
-        _ => crate::Original::Copy,
-    };
     let book = Book::open_with(
         &dir.join("books/book.epub"),
         &dir.join("data"),
         DEFAULT_LIMITS,
-        original,
         |_| KEY,
     )
     .unwrap();
@@ -943,20 +926,6 @@ fn kill_child() {
 }
 
 fn spawn_child(scratch: &Scratch, step: &str, hit: u32, marker: &str) -> std::process::Child {
-    spawn_child_with(scratch, step, hit, marker, "copy")
-}
-
-fn spawn_child_as(scratch: &Scratch, step: &str, marker: &str, mode: &str) -> std::process::Child {
-    spawn_child_with(scratch, step, 1, marker, mode)
-}
-
-fn spawn_child_with(
-    scratch: &Scratch,
-    step: &str,
-    hit: u32,
-    marker: &str,
-    mode: &str,
-) -> std::process::Child {
     Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -968,7 +937,6 @@ fn spawn_child_with(
         .env("SS_KILL_STEP", step)
         .env("SS_KILL_HIT", hit.to_string())
         .env("SS_KILL_MARKER", marker)
-        .env("SS_KILL_MODE", mode)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -1085,6 +1053,10 @@ fn a_real_kill_at_every_step_of_a_first_commit_leaves_old_or_new_and_recovery_co
     let source = fs::read(fixture(SMALL)).unwrap();
     let new = reference_new(&source, &["edited"]);
     let chapter = chapter_of(&new);
+    let source_entries = {
+        let scratch = Scratch::new("kill-first-source");
+        entries_of(&scratch.place(&fixture(SMALL)))
+    };
     let steps = first_commit_trace();
     let rename_at = steps
         .iter()
@@ -1108,9 +1080,9 @@ fn a_real_kill_at_every_step_of_a_first_commit_leaves_old_or_new_and_recovery_co
         let status = scratch.open();
         status.revert(RevertTarget::WholeBook).unwrap();
         assert_eq!(
-            fs::read(scratch.book_path()).unwrap(),
-            source,
-            "{name}: backup is not the original"
+            entries_of(&scratch.book_path()),
+            source_entries,
+            "{name}: the put back book is not the original"
         );
         proven += 1;
     }
@@ -1188,9 +1160,9 @@ fn a_real_kill_at_every_step_of_a_later_commit_keeps_the_first_backup() {
         );
         book.revert(RevertTarget::WholeBook).unwrap();
         assert_eq!(
-            fs::read(scratch.book_path()).unwrap(),
-            source,
-            "{name}: first backup lost"
+            entries_of(&scratch.book_path()),
+            source_entries,
+            "{name}: the original is lost"
         );
     }
 }
@@ -1342,8 +1314,6 @@ fn libc_sees_fsync_and_rename_in_the_required_order() {
     deduped.dedup();
     let expected = [
         "fsync book-dir",
-        "fsync backup-temp",
-        "rename backup-temp>backup",
         "fsync slot-dir",
         "fsync ledger-temp",
         "rename ledger-temp>ledger",
@@ -1383,7 +1353,6 @@ fn the_backup_is_the_first_pre_edit_file_and_stays_it_over_many_saves() {
     }
     let slots = scratch.slot_dirs();
     assert_eq!(slots.len(), 1);
-    assert_eq!(fs::read(slots[0].join("book.epub")).unwrap(), original);
     assert_eq!(slots[0].file_name().unwrap().to_str().unwrap(), {
         let hash = sha(&original);
         hash.0
@@ -1406,44 +1375,7 @@ fn the_backup_is_the_first_pre_edit_file_and_stays_it_over_many_saves() {
 }
 
 #[test]
-fn a_tampered_backup_is_refused_and_a_new_edit_gets_a_new_slot() {
-    let scratch = Scratch::new("tampered");
-    scratch.place(&fixture(SMALL));
-    {
-        let book = scratch.open();
-        edit_first_chapter(&book, "edited");
-    }
-    let slot = scratch.slot_dirs().remove(0);
-    let backup = slot.join("book.epub");
-    let mut bytes = fs::read(&backup).unwrap();
-    let middle = bytes.len() / 2;
-    bytes[middle] ^= 0xFF;
-    fs::write(&backup, &bytes).unwrap();
-    let book = scratch.open();
-    assert!(matches!(
-        book.backup_status().unwrap(),
-        BackupStatus::OtherFileOnly
-    ));
-    assert!(matches!(
-        book.revert(RevertTarget::WholeBook),
-        Err(Error::NotEditable(_))
-    ));
-    assert!(matches!(book.revert_list(), Err(Error::NotEditable(_))));
-    edit_first_chapter(&book, "second");
-    assert_eq!(scratch.slot_dirs().len(), 2);
-    assert_eq!(
-        fs::read(&backup).unwrap(),
-        bytes,
-        "the bad slot is left in place"
-    );
-    assert!(matches!(
-        book.backup_status().unwrap(),
-        BackupStatus::Valid { .. }
-    ));
-}
-
-#[test]
-fn a_leftover_slot_from_another_file_is_not_offered_for_this_one() {
+fn a_history_left_by_another_file_is_not_offered_for_this_one() {
     let scratch = Scratch::new("leftover");
     scratch.place(&fixture(SMALL));
     {
@@ -1451,31 +1383,30 @@ fn a_leftover_slot_from_another_file_is_not_offered_for_this_one() {
         edit_first_chapter(&book, "edited");
     }
     scratch.place(&fixture("toc-nested-nav"));
+    let before = fs::read(scratch.book_path()).unwrap();
     let book = scratch.open();
     assert!(matches!(
         book.backup_status().unwrap(),
-        BackupStatus::OtherFileOnly
+        BackupStatus::HistoryDamaged
     ));
     assert!(matches!(
         book.revert(RevertTarget::WholeBook),
-        Err(Error::NotEditable(_))
+        Err(Error::HistoryDamaged)
     ));
-    let before = fs::read(scratch.book_path()).unwrap();
-    assert_eq!(
-        sha(&before),
-        hash_of(&File::open(scratch.book_path()).unwrap()).unwrap()
-    );
+    assert_eq!(fs::read(scratch.book_path()).unwrap(), before);
     edit_first_chapter(&book, "other");
     assert_eq!(scratch.slot_dirs().len(), 2, "both slots stay");
-    book.revert(RevertTarget::WholeBook).unwrap();
-    assert_eq!(fs::read(scratch.book_path()).unwrap(), before);
+    assert!(matches!(
+        book.revert(RevertTarget::WholeBook),
+        Err(Error::HistoryDamaged)
+    ));
 }
 
 #[test]
-fn a_corrupt_or_misnamed_ledger_is_not_trusted() {
+fn a_corrupt_or_misnamed_ledger_does_not_cost_the_original_kept_in_history() {
     let scratch = Scratch::new("bad-ledger");
     let path = scratch.place(&fixture(SMALL));
-    let original = fs::read(&path).unwrap();
+    let original = entries_of(&path);
     {
         let book = scratch.open();
         edit_first_chapter(&book, "edited");
@@ -1491,9 +1422,9 @@ fn a_corrupt_or_misnamed_ledger_is_not_trusted() {
         let book = scratch.open();
         assert!(matches!(
             book.backup_status().unwrap(),
-            BackupStatus::OtherFileOnly
+            BackupStatus::Valid { .. }
         ));
-        assert!(book.revert(RevertTarget::WholeBook).is_err());
+        assert!(!book.revert_list().unwrap().is_empty());
     }
     fs::write(slot.join("ledger.json"), &good).unwrap();
     let renamed = slot.with_file_name("0".repeat(64));
@@ -1501,12 +1432,10 @@ fn a_corrupt_or_misnamed_ledger_is_not_trusted() {
     let book = scratch.open();
     assert!(matches!(
         book.backup_status().unwrap(),
-        BackupStatus::OtherFileOnly
+        BackupStatus::Valid { .. }
     ));
-    fs::rename(&renamed, &slot).unwrap();
-    let book = scratch.open();
     book.revert(RevertTarget::WholeBook).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(entries_of(&path), original);
 }
 
 #[test]
@@ -1533,7 +1462,7 @@ fn an_outside_edit_is_detected_and_a_touch_is_not_an_edit() {
 }
 
 #[test]
-fn revert_list_compares_directories_and_reads_no_entry() {
+fn revert_list_names_the_added_and_the_changed_entries() {
     let scratch = Scratch::new("revert-list");
     scratch.place(&fixture(SMALL));
     let book = scratch.open();
@@ -1552,37 +1481,6 @@ fn revert_list_compares_directories_and_reads_no_entry() {
         entry: target.name.clone(),
         kind: RevertKind::Changed
     }));
-
-    let slot = scratch.slot_dirs().remove(0);
-    let recording = RecordingReader::new(File::open(slot.join("book.epub")).unwrap());
-    let backup_zip = ZipIndex::parse(&recording, &DEFAULT_LIMITS).unwrap();
-    let reads_before_diff = recording.ranges().len();
-    let head = book.read();
-    let diff = directory_diff(head.zip(), &backup_zip);
-    assert_eq!(diff.len(), 2);
-    assert_eq!(
-        recording.ranges().len(),
-        reads_before_diff,
-        "the diff reads nothing"
-    );
-    let opened = File::open(slot.join("book.epub")).unwrap();
-    let plain = ZipIndex::parse(&opened, &DEFAULT_LIMITS).unwrap();
-    let checked = plain.entries().len();
-    let len = opened.metadata().unwrap().len();
-    let end_record_scan = len.saturating_sub(22 + 0xFFFF)..len;
-    for entry in plain.entries() {
-        for range in recording
-            .ranges()
-            .into_iter()
-            .filter(|range| *range != end_record_scan)
-        {
-            assert!(
-                range.end <= entry.record.start || range.start >= entry.record.end,
-                "an entry record was read"
-            );
-        }
-    }
-    assert!(checked > 0);
 }
 
 #[test]
@@ -1639,16 +1537,16 @@ fn reverting_one_chapter_restores_its_bytes_and_keeps_the_other_edit() {
     let missing = EntryName::parse("OEBPS/nope.xhtml").unwrap();
     assert!(matches!(
         book.revert(RevertTarget::Chapter(missing)),
-        Err(Error::NotEditable(_))
+        Err(Error::Book(_))
     ));
 }
 
 #[test]
-fn whole_book_revert_goes_through_commit_and_is_byte_identical_and_keeps_permissions() {
+fn whole_book_revert_goes_through_commit_and_restores_every_entry_and_keeps_permissions() {
     let scratch = Scratch::new("revert-all");
     let path = scratch.place(&fixture(SMALL));
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    let original = fs::read(&path).unwrap();
+    let original = entries_of(&path);
     let book = scratch.open();
     edit_first_chapter(&book, "edited");
     let trace = recording();
@@ -1656,27 +1554,12 @@ fn whole_book_revert_goes_through_commit_and_is_byte_identical_and_keeps_permiss
     let steps = trace.lock().unwrap().clone();
     install(|_| Ok(()));
     assert!(report.bytes_written > 0);
-    let history = [
-        Step::HistoryWriting,
-        Step::HistoryWritten,
-        Step::HistorySynced,
-    ];
-    let mut expected: Vec<Step> = later_commit_trace()
-        .into_iter()
-        .filter(|step| !history.contains(step))
-        .collect();
-    let verified = expected
-        .iter()
-        .position(|step| *step == Step::TempVerified)
-        .unwrap();
-    expected.splice(verified + 1..verified + 1, history[..2].iter().copied());
-    let pending = expected
-        .iter()
-        .position(|step| *step == Step::LedgerDirSynced(LedgerWrite::Pending))
-        .unwrap();
-    expected.insert(pending + 1, Step::HistorySynced);
-    assert_eq!(steps, expected, "revert runs the full commit path");
-    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(
+        steps,
+        later_commit_trace(),
+        "revert runs the full commit path"
+    );
+    assert_eq!(entries_of(&path), original);
     assert_eq!(mode_of(&path), 0o640);
     assert!(book.revert_list().unwrap().is_empty());
     let again = book.revert(RevertTarget::WholeBook).unwrap();
@@ -1721,9 +1604,10 @@ fn a_replacement_that_breaks_the_package_is_refused_by_the_final_check() {
     assert!(matches!(result, Err(Error::WouldBreak(_))), "{result:?}");
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read_dir(scratch.0.join("books")).unwrap().count(), 1);
+    assert!(book.history().unwrap().is_empty());
     assert!(matches!(
         book.backup_status().unwrap(),
-        BackupStatus::Valid { .. }
+        BackupStatus::OtherFileOnly
     ));
 }
 
@@ -2084,46 +1968,6 @@ fn a_whole_book_restore_brings_back_a_deleted_chapter() {
 }
 
 #[test]
-fn a_failed_history_write_still_saves_the_book_with_a_warning() {
-    let scratch = Scratch::new("history-fails");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open();
-    let name = first_document(&book.read()).name;
-    install(|step| {
-        if step == Step::HistoryWriting {
-            Err(io::Error::other("injected"))
-        } else {
-            Ok(())
-        }
-    });
-    let report = edit_first_chapter(&book, "QQQSAVED");
-    assert!(
-        report
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("history")),
-        "{:?}",
-        report.warnings
-    );
-    assert!(String::from_utf8_lossy(&chapter_bytes(&book, &name)).contains("QQQSAVED"));
-    install(|_| Ok(()));
-    let report = edit_first_chapter(&book, "QQQNEXT");
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    let points = scratch.open().history().unwrap();
-    assert_eq!(
-        points.len(),
-        1,
-        "the torn write is ignored and the next save lands"
-    );
-    let before = book.history_diff(points[0].id, &name).unwrap();
-    assert!(
-        before
-            .iter()
-            .any(|part| part.kind == crate::DiffKind::New && part.text.contains("QQQNEXT"))
-    );
-}
-
-#[test]
 fn a_save_that_fails_after_its_history_write_leaves_no_point() {
     let scratch = Scratch::new("history-phantom");
     scratch.place(&fixture(SMALL));
@@ -2217,11 +2061,11 @@ fn a_version_lost_in_a_failed_flush_is_stored_again_by_a_later_save() {
     let name = first_document(&book.read()).name;
     let start = history_len(&scratch);
     fail_at(Step::HistorySynced);
-    let report = edit_first_chapter(&book, "QQQONE");
+    let target = first_document(&book.read());
+    let one = NewEntry::deflate(target.name, &with_marker(&target.bytes, "QQQONE"));
+    assert!(book.save_entries(vec![one]).is_err());
     install(|_| Ok(()));
-    assert!(!report.warnings.is_empty());
     let end = history_len(&scratch);
-    book.revert(RevertTarget::WholeBook).unwrap();
     let report = edit_first_chapter(&book, "QQQTWO");
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     lose_history(&scratch, start, end, Loss::BlobBodies);
@@ -2241,9 +2085,14 @@ fn a_version_left_unflushed_by_a_killed_save_is_stored_again_after_reopening() {
     book.save_entries(vec![restore_original()]).unwrap();
     let start = history_len(&scratch);
     fail_at(Step::HistoryWritten);
-    edit_first_chapter(&book, "QQQONE");
+    let one = NewEntry::deflate(
+        original.name.clone(),
+        &with_marker(&original.bytes, "QQQONE"),
+    );
+    assert!(book.save_entries(vec![one]).is_err());
     install(|_| Ok(()));
     let end = history_len(&scratch);
+    assert!(end > start);
     drop(book);
     let reopened = scratch.open();
     reopened.save_entries(vec![restore_original()]).unwrap();
@@ -2365,12 +2214,12 @@ impl Durability {
     }
 }
 
-fn assert_revert_reaches(scratch: &Scratch, original: &[u8], label: &str) {
+fn assert_revert_reaches(scratch: &Scratch, label: &str) {
     let book = scratch.open();
     match book.revert(RevertTarget::WholeBook) {
         Ok(_) => assert_eq!(
-            fs::read(scratch.book_path()).unwrap(),
-            original,
+            entries_of(&scratch.book_path()),
+            entries_of(&fixture(SMALL)),
             "{label}: Revert did not restore the original book"
         ),
         Err(error) => panic!(
@@ -2383,7 +2232,7 @@ fn assert_revert_reaches(scratch: &Scratch, original: &[u8], label: &str) {
 #[test]
 fn a_power_cut_after_a_failed_folder_flush_keeps_revert_to_the_original() {
     let scratch = Scratch::new("flush-fails");
-    let original = fs::read(scratch.place(&fixture(SMALL))).unwrap();
+    scratch.place(&fixture(SMALL));
     let book = scratch.open();
     let durability = Durability::track(&scratch.book_path());
     edit_first_chapter(&book, "first");
@@ -2392,13 +2241,13 @@ fn a_power_cut_after_a_failed_folder_flush_keeps_revert_to_the_original() {
     assert!(!report.warnings.is_empty(), "the failed flush is reported");
     drop(book);
     durability.power_cut_keeping(0);
-    assert_revert_reaches(&scratch, &original, "flush failed");
+    assert_revert_reaches(&scratch, "flush failed");
 }
 
 #[test]
 fn a_power_cut_after_a_crash_and_reopen_keeps_revert_to_the_original() {
     let scratch = Scratch::new("crash-reopen-cut");
-    let original = fs::read(scratch.place(&fixture(SMALL))).unwrap();
+    scratch.place(&fixture(SMALL));
     let durability = Durability::track(&scratch.book_path());
     edit_first_chapter(&scratch.open(), "first");
     let mut child = spawn_child(&scratch, &step_name(Step::BookRenamed), 1, "second");
@@ -2406,7 +2255,7 @@ fn a_power_cut_after_a_crash_and_reopen_keeps_revert_to_the_original() {
     durability.renamed_elsewhere();
     drop(scratch.open());
     durability.power_cut_keeping(0);
-    assert_revert_reaches(&scratch, &original, "crash, reopen, power cut");
+    assert_revert_reaches(&scratch, "crash, reopen, power cut");
 }
 
 #[test]
@@ -2415,7 +2264,7 @@ fn a_power_cut_after_two_failed_folder_flushes_keeps_revert_to_the_original() {
     let mut kept = 0;
     while kept < survivors {
         let scratch = Scratch::new("flush-fails-twice");
-        let original = fs::read(scratch.place(&fixture(SMALL))).unwrap();
+        scratch.place(&fixture(SMALL));
         let book = scratch.open();
         let durability = Durability::track(&scratch.book_path());
         edit_first_chapter(&book, "first");
@@ -2429,7 +2278,6 @@ fn a_power_cut_after_two_failed_folder_flushes_keeps_revert_to_the_original() {
         durability.power_cut_keeping(kept);
         assert_revert_reaches(
             &scratch,
-            &original,
             &format!("survivor {kept} of {survivors}"),
         );
         kept += 1;
@@ -2439,7 +2287,7 @@ fn a_power_cut_after_two_failed_folder_flushes_keeps_revert_to_the_original() {
 #[test]
 fn a_power_cut_after_a_crash_another_window_did_not_recover_keeps_revert_to_the_original() {
     let scratch = Scratch::new("busy-open-cut");
-    let original = fs::read(scratch.place(&fixture(SMALL))).unwrap();
+    scratch.place(&fixture(SMALL));
     let durability = Durability::track(&scratch.book_path());
     edit_first_chapter(&scratch.open(), "first");
     let mut child = spawn_child(&scratch, &step_name(Step::BookRenamed), 1, "second");
@@ -2466,13 +2314,13 @@ fn a_power_cut_after_a_crash_another_window_did_not_recover_keeps_revert_to_the_
     assert!(book.save_entries(vec![third]).is_err());
     drop(book);
     durability.power_cut_keeping(0);
-    assert_revert_reaches(&scratch, &original, "crash seen only by another window");
+    assert_revert_reaches(&scratch, "crash seen only by another window");
 }
 
 #[test]
 fn a_power_cut_after_another_window_reverted_keeps_revert_to_the_original() {
     let scratch = Scratch::new("aba-cut");
-    let original = fs::read(scratch.place(&fixture(SMALL))).unwrap();
+    scratch.place(&fixture(SMALL));
     let durability = Durability::track(&scratch.book_path());
     let first = scratch.open();
     edit_first_chapter(&first, "a");
@@ -2490,7 +2338,7 @@ fn a_power_cut_after_another_window_reverted_keeps_revert_to_the_original() {
     let _ = second.save_entries(vec![third]);
     drop((first, second));
     durability.power_cut_keeping(0);
-    assert_revert_reaches(&scratch, &original, "stale window after a revert");
+    assert_revert_reaches(&scratch, "stale window after a revert");
 }
 
 fn edit_chapter(book: &Book, nth: usize, marker: &str) {
@@ -2588,16 +2436,13 @@ fn a_gap_before_kept_points_still_refuses_a_whole_book_restore_after_pruning() {
     let first = editable_chapters(&book.read())[0].name.clone();
     book.take_snapshot("start").unwrap();
     edit_chapter(&book, 0, "QQQONE");
-    install(|step| {
-        if step == Step::HistoryWriting {
-            Err(io::Error::other("injected"))
-        } else {
-            Ok(())
-        }
-    });
+    let middle = history_len(&scratch);
     edit_chapter(&book, 1, "QQQTWO");
-    install(|_| Ok(()));
+    let end = history_len(&scratch);
     edit_chapter(&book, 0, "QQQTHREE");
+    drop(book);
+    lose_history(&scratch, middle, end, Loss::WholeFrames);
+    let book = scratch.open();
 
     assert_eq!(
         book.prune_history(later_than_now(), false).unwrap().points,
@@ -2642,7 +2487,6 @@ fn a_failure_at_any_prune_step_leaves_a_log_whose_kept_points_all_restore() {
             &scratch.book_path(),
             cutoff,
             false,
-            crate::Original::Copy,
         )
         .unwrap();
         assert!(matches!(done, crate::storage::Pruning::Done(pruned) if pruned.points == 2));
@@ -2695,7 +2539,6 @@ fn a_book_open_elsewhere_reads_the_pruned_log_and_keeps_saving() {
         &scratch.book_path(),
         later_than_now(),
         false,
-        crate::Original::Copy,
     )
     .unwrap();
     assert!(matches!(elsewhere, crate::storage::Pruning::Done(pruned) if pruned.points == 2));
@@ -2716,6 +2559,7 @@ fn a_closed_book_is_skipped_while_a_save_holds_it_or_its_file_is_gone() {
     let book = scratch.open();
     edit_chapter(&book, 0, "QQQONE");
     edit_chapter(&book, 0, "QQQTWO");
+    edit_chapter(&book, 0, "QQQTHREE");
     drop(book);
     let log = fs::read(history_log_in(&scratch.data())).unwrap();
     let held = fs::File::options()
@@ -2734,7 +2578,6 @@ fn a_closed_book_is_skipped_while_a_save_holds_it_or_its_file_is_gone() {
             path,
             later_than_now(),
             false,
-            crate::Original::Copy,
         )
         .unwrap()
     };
@@ -2742,8 +2585,6 @@ fn a_closed_book_is_skipped_while_a_save_holds_it_or_its_file_is_gone() {
         prune(&scratch.book_path()),
         crate::storage::Pruning::Skipped
     );
-    let refused = crate::storage::delete_backups(&scratch.data(), KEY).unwrap_err();
-    assert!(matches!(refused, Error::NotEditable(_)), "{refused:?}");
     assert_eq!(scratch.slot_dirs().len(), 1);
     drop(held);
     assert_eq!(
@@ -2761,82 +2602,13 @@ fn a_closed_book_is_skipped_while_a_save_holds_it_or_its_file_is_gone() {
             &scratch.book_path(),
             0,
             false,
-            crate::Original::Copy
         )
         .unwrap(),
         crate::storage::Pruning::Done(crate::Pruned::default())
     );
 }
 #[test]
-fn deleting_the_backup_frees_its_bytes_and_the_next_edit_starts_a_new_one() {
-    let scratch = Scratch::new("delete-backup-open");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open();
-    edit_chapter(&book, 0, "QQQONE");
-    let after_one = entries_of(&scratch.book_path());
-    assert!(matches!(
-        book.backup_status().unwrap(),
-        BackupStatus::Valid { .. }
-    ));
-    let backups = scratch.data().join(format!("books/{:032x}/backups", KEY.0));
-    let size = tree_size(&backups);
-    assert!(size > 0);
-
-    assert_eq!(book.delete_backups().unwrap(), size);
-    assert!(!backups.exists());
-    assert!(matches!(book.backup_status().unwrap(), BackupStatus::None));
-    assert!(book.revert(RevertTarget::WholeBook).is_err());
-    assert!(!book.data_has_any_slot());
-
-    edit_chapter(&book, 0, "QQQTWO");
-    assert!(matches!(
-        book.backup_status().unwrap(),
-        BackupStatus::Valid { .. }
-    ));
-    book.revert(RevertTarget::WholeBook).unwrap();
-    assert_eq!(
-        entries_of(&scratch.book_path()),
-        after_one,
-        "the new backup is the file as it was before the next edit"
-    );
-    let size = tree_size(&backups);
-    assert_eq!(book.delete_backups().unwrap(), size);
-    drop(book);
-    assert!(matches!(
-        scratch.open().backup_status().unwrap(),
-        BackupStatus::None
-    ));
-}
-#[test]
-fn deleting_a_closed_books_backup_leaves_no_backup_to_find_on_the_next_open() {
-    let scratch = Scratch::new("delete-backup-closed");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open();
-    edit_chapter(&book, 0, "QQQONE");
-    drop(book);
-    let backups = scratch.data().join(format!("books/{:032x}/backups", KEY.0));
-    let size = tree_size(&backups);
-    assert_eq!(
-        crate::storage::delete_backups(&scratch.data(), KEY).unwrap(),
-        size
-    );
-    assert_eq!(
-        crate::storage::delete_backups(&scratch.data(), KEY).unwrap(),
-        0
-    );
-    let reopened = scratch.open();
-    assert!(matches!(
-        reopened.backup_status().unwrap(),
-        BackupStatus::None
-    ));
-    edit_chapter(&reopened, 0, "QQQTWO");
-    assert!(matches!(
-        reopened.backup_status().unwrap(),
-        BackupStatus::Valid { .. }
-    ));
-}
-#[test]
-fn usage_counts_every_file_once_and_splits_each_book_into_history_backup_and_the_rest() {
+fn usage_counts_every_file_once_and_splits_each_book_into_history_and_the_rest() {
     let scratch = Scratch::new("storage-usage");
     scratch.place(&fixture(SMALL));
     let book = scratch.open();
@@ -2861,10 +2633,7 @@ fn usage_counts_every_file_once_and_splits_each_book_into_history_backup_and_the
         [crate::storage::BookUsage {
             key: KEY,
             history: tree_size(&root.join("history")),
-            backup: tree_size(&root.join("backups")),
-            other: tree_size(&root)
-                - tree_size(&root.join("history"))
-                - tree_size(&root.join("backups")),
+            other: tree_size(&root) - tree_size(&root.join("history")),
         }]
     );
     assert!(usage.books[0].other >= 12, "marks.json counts as other");
@@ -2882,49 +2651,6 @@ fn usage_counts_every_file_once_and_splits_each_book_into_history_backup_and_the
     assert_eq!(
         crate::storage::usage(&scratch.0.join("nowhere")),
         Default::default()
-    );
-}
-
-#[test]
-fn deleting_backups_from_another_window_does_not_stop_this_window_saving() {
-    let scratch = Scratch::new("backups-deleted-elsewhere");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open();
-    edit_first_chapter(&book, "QQQONE");
-    crate::storage::delete_backups(&scratch.data(), KEY).unwrap();
-    let target = first_document(&book.read());
-    let entry = NewEntry::deflate(target.name.clone(), &with_marker(&target.bytes, "QQQTWO"));
-    let first = book.save_entries(vec![entry]);
-    let entry = NewEntry::deflate(target.name, &with_marker(&target.bytes, "QQQTHREE"));
-    let second = book.save_entries(vec![entry]);
-    assert!(
-        first.is_ok() && second.is_ok(),
-        "saves after another window deleted the backups: {:?} / {:?}",
-        first.map(|_| ()),
-        second.map(|_| ())
-    );
-    assert!(
-        matches!(book.backup_status(), Ok(BackupStatus::Valid { .. })),
-        "no fresh backup was made after the old one was deleted"
-    );
-}
-
-#[test]
-fn backups_deleted_from_another_window_are_not_offered_for_revert() {
-    let scratch = Scratch::new("backups-deleted-status");
-    scratch.place(&fixture(SMALL));
-    let book = scratch.open();
-    edit_first_chapter(&book, "QQQONE");
-    assert!(matches!(
-        book.backup_status(),
-        Ok(BackupStatus::Valid { .. })
-    ));
-    crate::storage::delete_backups(&scratch.data(), KEY).unwrap();
-    let status = book.backup_status();
-    assert!(
-        matches!(status, Ok(BackupStatus::None)),
-        "status after another window deleted the backups still offers a backup: {}",
-        matches!(status, Ok(BackupStatus::Valid { .. }))
     );
 }
 
@@ -3015,7 +2741,6 @@ fn clean_up_elsewhere(scratch: &Scratch, cutoff_ms: u64) -> Pruned {
         &scratch.book_path(),
         cutoff_ms,
         false,
-        crate::Original::Copy,
     )
     .unwrap()
     {

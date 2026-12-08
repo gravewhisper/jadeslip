@@ -10,7 +10,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const BACKUP_FILE: &str = "book.epub";
 const LEDGER_FILE: &str = "ledger.json";
 const TEMP_SUFFIX: &str = ".tmp";
 const LEDGER_VERSION: u64 = 1;
@@ -28,13 +27,6 @@ pub enum BackupStatus {
     },
     OtherFileOnly,
     HistoryDamaged,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Original {
-    #[default]
-    Copy,
-    FromHistory,
 }
 
 pub enum RevertTarget {
@@ -173,33 +165,8 @@ pub(crate) struct Slot {
 }
 
 impl Slot {
-    pub(crate) fn backup_path(&self) -> PathBuf {
-        self.dir.join(BACKUP_FILE)
-    }
-
     pub(crate) fn is_stored(&self) -> bool {
         self.dir.join(LEDGER_FILE).is_file()
-    }
-
-    pub(crate) fn open_verified(&self) -> Result<File, Error> {
-        let refused = || {
-            Error::NotEditable(
-                "The backup for this book failed its check, so it will not be used.".to_owned(),
-            )
-        };
-        let file = File::open(self.backup_path()).map_err(|_| refused())?;
-        if hash_of(&file).map_err(|_| refused())? != self.ledger.base {
-            return Err(refused());
-        }
-        Ok(file)
-    }
-
-    pub(crate) fn remove_copy(&self) -> io::Result<u64> {
-        let path = self.backup_path();
-        let freed = fs::metadata(&path)?.len();
-        fs::remove_file(&path)?;
-        sync_dir(&self.dir)?;
-        Ok(freed)
     }
 
     fn store(&self, stage: LedgerWrite) -> io::Result<()> {
@@ -379,63 +346,32 @@ impl BookData {
         Ok(settled)
     }
 
-    pub(crate) fn find_valid(&self, current: FileHash, original: Original) -> Option<Slot> {
+    pub(crate) fn find_valid(&self, current: FileHash) -> Option<Slot> {
         let mut candidates: Vec<Slot> = self
             .slots()
             .into_iter()
             .filter(|slot| slot.ledger.matches(current))
             .collect();
         candidates.sort_by_key(|slot| std::cmp::Reverse(slot.ledger.created_at));
-        let mut slot = candidates
-            .into_iter()
-            .find(|slot| original == Original::FromHistory || slot.open_verified().is_ok())?;
+        let mut slot = candidates.into_iter().next()?;
         slot.ledger.head = current;
         Some(slot)
     }
 
     pub(crate) fn original_base(&self, current: FileHash) -> Option<FileHash> {
-        self.find_valid(current, Original::FromHistory)
-            .map(|slot| slot.ledger.base)
+        self.find_valid(current).map(|slot| slot.ledger.base)
     }
 
-    pub(crate) fn ensure(
-        &self,
-        book_path: &Path,
-        current: FileHash,
-        original: Original,
-    ) -> Result<Slot, Error> {
-        match self.find_valid(current, original) {
+    pub(crate) fn ensure(&self, book_path: &Path, current: FileHash) -> Result<Slot, Error> {
+        match self.find_valid(current) {
             Some(slot) => Ok(slot),
-            None => self.create(book_path, current, original),
+            None => self.create(book_path, current),
         }
     }
 
-    pub(crate) fn with_copy(&self) -> Vec<Slot> {
-        self.slots()
-            .into_iter()
-            .filter(|slot| slot.backup_path().is_file())
-            .collect()
-    }
-
-    fn create(
-        &self,
-        book_path: &Path,
-        current: FileHash,
-        original: Original,
-    ) -> Result<Slot, Error> {
+    fn create(&self, book_path: &Path, current: FileHash) -> Result<Slot, Error> {
         let dir = self.backups().join(hex(&current));
         fs::create_dir_all(&dir).map_err(backup_failed)?;
-        let backup = dir.join(BACKUP_FILE);
-        let keep = original == Original::FromHistory
-            || File::open(&backup)
-                .and_then(|file| hash_of(&file))
-                .is_ok_and(|hash| hash == current);
-        if !keep {
-            let temp = TempFile::beside(&backup).map_err(backup_failed)?;
-            self.copy_verified(book_path, temp.file(), current)?;
-            temp.replace(&backup).map_err(backup_failed)?;
-            hit(Step::BackupRenamed).map_err(backup_failed)?;
-        }
         self.sync_slot_dirs(&dir).map_err(backup_failed)?;
         hit(Step::BackupDirSynced).map_err(backup_failed)?;
         let slot = Slot {
@@ -450,15 +386,6 @@ impl BookData {
         };
         slot.store(LedgerWrite::Created).map_err(backup_failed)?;
         Ok(slot)
-    }
-
-    fn copy_verified(&self, from: &Path, mut to: &File, expected: FileHash) -> Result<(), Error> {
-        io::copy(&mut File::open(from).map_err(backup_failed)?, &mut to).map_err(backup_failed)?;
-        hit(Step::BackupCopied).map_err(backup_failed)?;
-        if hash_of(to).map_err(backup_failed)? != expected {
-            return Err(Error::ChangedOnDisk);
-        }
-        sync_file(to, Step::BackupSynced).map_err(backup_failed)
     }
 
     fn sync_slot_dirs(&self, dir: &Path) -> io::Result<()> {

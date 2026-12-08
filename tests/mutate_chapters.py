@@ -6,6 +6,7 @@ PLAN = "crates/core/src/manage/plan.rs"
 TOC_EDIT = "crates/core/src/manage/toc_edit.rs"
 MANAGE = "crates/core/src/manage.rs"
 COMMIT = "crates/core/src/commit.rs"
+COMMIT_HISTORY = "crates/core/src/commit/history.rs"
 BACKUP = "crates/core/src/backup.rs"
 CHECK = "crates/core/src/manage/check.rs"
 CHAPTERS = "app/ui/chapters.js"
@@ -35,7 +36,7 @@ MUTATIONS = [
     ("undo drops the saved package edits", PLAN, "Some(apply_inverse(text, &saved.edits))", "None", CORE, "manage::tests::delete_then_undo"),
     ("a group's chapters stay behind", PLAN, "let seed = doc.subtree_rows(at);", "let seed: Vec<u32> = doc.rows[at as usize].into_iter().collect();", CORE, "manage::tests::moving_a_group"),
     ("a section row can be moved", PLAN, "                if let Some(row) = doc.rows[at as usize]\n                    && doc.first_entry_of(row) != Some(at)\n                {", "                if let Some(row) = doc.rows[at as usize]\n                    && false && doc.first_entry_of(row) != Some(at)\n                {", CORE, "manage::tests::a_section_row"),
-    ("a whole-book revert keeps deleted records", COMMIT, "let _ = slot.clear_deleted();", "", CORE, "manage::tests::a_whole_book_revert_clears"),
+    ("a whole-book revert keeps deleted records", COMMIT_HISTORY, "let _ = slot.clear_deleted();", "", CORE, "manage::tests::a_whole_book_revert_clears"),
     ("the rail skips the unsaved prompt", CHAPTERS, "return requestWhole(async () => {\n      running = true;", "return (async (run) => run())(async () => {\n      running = true;", APP, "a_book_is_made"),
     ("the rail is not reloaded after an op", MAIN, "  search.bookChanged();\n  await toc.load();", "  search.bookChanged();", APP, "a_book_is_made"),
     ("a new chapter opens in Read", MAIN, "  enterPoint = writingPoint(host.shadowRoot);\n  requestEnter();", "", APP, "a_book_is_made"),

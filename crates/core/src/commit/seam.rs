@@ -11,9 +11,6 @@ pub(crate) enum LedgerWrite {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Step {
-    BackupCopied,
-    BackupSynced,
-    BackupRenamed,
     BackupDirSynced,
     LedgerTempWritten(LedgerWrite),
     LedgerSynced(LedgerWrite),

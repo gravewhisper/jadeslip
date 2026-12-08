@@ -9,8 +9,7 @@ pub use history::{HistoryPoint, PointChanges};
 use history::{Cause, Syncing};
 
 use crate::backup::{
-    BackupStatus, BookData, Original, RevertTarget, Slot, hash_of, hex_of, record_alias,
-    resolve_identity,
+    BackupStatus, BookData, Slot, hash_of, hex_of, record_alias, resolve_identity,
 };
 use crate::book::{Extracted, Reader};
 use crate::chapter::decode_source;
@@ -28,7 +27,7 @@ use crate::search::{
 };
 use crate::zip::{
     Changes, EntryFate, EntryName, HashingOut, NewEntry, ReadAt, RevertRow, Rewritten,
-    RewrittenEntry, ZipEntry, ZipIndex, directory_diff, rewrite,
+    RewrittenEntry, ZipEntry, ZipIndex, rewrite,
 };
 use crate::{BookKey, CancelToken, ChapterIx, Error, FileHash, Fingerprint, Limits};
 use seam::{Step, hit, sync_dir, sync_file};
@@ -141,7 +140,6 @@ pub struct Book {
     path: PathBuf,
     identity: Fingerprint,
     data: BookData,
-    original: Original,
     limits: Limits,
     head: RwLock<Arc<Reader<File>>>,
     writer: Mutex<WriterState>,
@@ -187,11 +185,6 @@ impl ReadAt for NoSource {
     fn len(&self) -> io::Result<u64> {
         Ok(0)
     }
-}
-
-enum Payload<'a> {
-    Rewrite(&'a mut dyn Changes),
-    Restore { backup: &'a File, hash: FileHash },
 }
 
 struct TempGuard {
@@ -387,7 +380,7 @@ fn verify_rewrite(
 
 impl Book {
     pub fn open(path: &Path, data_dir: &Path, key: BookKey, limits: Limits) -> Result<Book, Error> {
-        Book::open_with(path, data_dir, limits, Original::Copy, |_| key)
+        Book::open_with(path, data_dir, limits, |_| key)
     }
 
     pub fn open_by_fingerprint(
@@ -395,23 +388,21 @@ impl Book {
         data_dir: &Path,
         limits: Limits,
     ) -> Result<Book, Error> {
-        Book::open_with(path, data_dir, limits, Original::Copy, BookKey::of)
+        Book::open_with(path, data_dir, limits, BookKey::of)
     }
 
     pub(crate) fn open_keeping(
         path: &Path,
         data_dir: &Path,
         limits: Limits,
-        original: Original,
     ) -> Result<Book, Error> {
-        Book::open_with(path, data_dir, limits, original, BookKey::of)
+        Book::open_with(path, data_dir, limits, BookKey::of)
     }
 
     pub(crate) fn open_with(
         path: &Path,
         data_dir: &Path,
         limits: Limits,
-        original: Original,
         key_of: impl FnOnce(&Fingerprint) -> BookKey,
     ) -> Result<Book, Error> {
         let path = fs::canonicalize(path)?;
@@ -426,7 +417,6 @@ impl Book {
             path,
             identity,
             data,
-            original,
             limits,
             head: RwLock::new(Arc::new(reader)),
             writer: Mutex::new(WriterState {
@@ -566,7 +556,7 @@ impl Book {
             return Ok(slot);
         }
         self.recover_locked()?;
-        Ok(slot.insert(self.data.ensure(&self.path, current, self.original)?))
+        Ok(slot.insert(self.data.ensure(&self.path, current)?))
     }
 
     fn valid_slot<'s>(
@@ -575,7 +565,7 @@ impl Book {
         head: &Reader<File>,
     ) -> Result<Option<&'s mut Slot>, Error> {
         if slot.as_ref().is_none_or(|slot| !slot.is_stored()) {
-            *slot = self.data.find_valid(hash_of(head.source())?, self.original);
+            *slot = self.data.find_valid(hash_of(head.source())?);
         }
         Ok(slot.as_mut())
     }
@@ -584,140 +574,27 @@ impl Book {
         let mut state = self.lock_state();
         let head = self.read();
         self.check_unchanged(&mut state)?;
-        let from_history = match self.original {
-            Original::Copy => None,
-            Original::FromHistory => match self.original_status(&mut state) {
-                Ok(Some(created_at)) => Some(created_at),
-                Ok(None) if state.history.records()?.is_empty() => return Ok(BackupStatus::None),
-                Ok(None) => return Ok(BackupStatus::OtherFileOnly),
-                Err(Error::HistoryDamaged) => return Ok(BackupStatus::HistoryDamaged),
-                Err(error) => return Err(error),
-            },
+        let created_at = match self.original_status(&mut state) {
+            Ok(Some(created_at)) => created_at,
+            Ok(None) if state.history.records()?.is_empty() => return Ok(BackupStatus::None),
+            Ok(None) => return Ok(BackupStatus::OtherFileOnly),
+            Err(Error::HistoryDamaged) => return Ok(BackupStatus::HistoryDamaged),
+            Err(error) => return Err(error),
         };
         let names = head.entry_names();
         let slot = self.valid_slot(&mut state.slot, &head)?;
-        let deleted = |slot: &Slot| deleted_since(slot, &names);
-        match (from_history, slot) {
-            (Some(created_at), slot) => {
-                return Ok(BackupStatus::Valid {
-                    created_at,
-                    deleted: slot.map(|slot| deleted(slot)).unwrap_or_default(),
-                });
-            }
-            (None, Some(slot)) => {
-                return Ok(BackupStatus::Valid {
-                    created_at: slot.ledger.created_at,
-                    deleted: deleted(slot),
-                });
-            }
-            (None, None) => {}
-        }
-        Ok(if self.data.has_any_slot() {
-            BackupStatus::OtherFileOnly
-        } else {
-            BackupStatus::None
+        Ok(BackupStatus::Valid {
+            created_at,
+            deleted: slot
+                .map(|slot| deleted_since(slot, &names))
+                .unwrap_or_default(),
         })
     }
 
     pub fn revert_list(&self) -> Result<Vec<RevertRow>, Error> {
         let mut state = self.lock_state();
-        let head = self.read();
         self.check_unchanged(&mut state)?;
-        if self.original == Original::FromHistory {
-            return self.original_rows(&mut state);
-        }
-        let slot = self
-            .valid_slot(&mut state.slot, &head)?
-            .ok_or_else(no_usable_backup)?;
-        let backup = File::open(slot.backup_path()).map_err(|_| no_usable_backup())?;
-        let backup_zip = ZipIndex::parse(&backup, &self.limits)?;
-        Ok(directory_diff(head.zip(), &backup_zip))
-    }
-
-    pub fn revert(&self, target: RevertTarget) -> Result<CommitReport, Error> {
-        if self.original == Original::FromHistory {
-            return self.revert_from_history(target);
-        }
-        let mut state = self.lock_state();
-        let _lock = self.data.lock()?;
-        let head = self.read();
-        self.check_unchanged(&mut state)?;
-        let slot = self
-            .valid_slot(&mut state.slot, &head)?
-            .ok_or_else(no_usable_backup)?;
-        let backup = slot.open_verified()?;
-        let base = slot.ledger.base;
-        let at_base = slot.ledger.head == base;
-        match target {
-            RevertTarget::WholeBook => {
-                if at_base {
-                    return Ok(CommitReport::nothing_to_do());
-                }
-                let report = self.commit(
-                    &mut state,
-                    &head,
-                    Payload::Restore {
-                        backup: &backup,
-                        hash: base,
-                    },
-                    None,
-                    Cause::Save,
-                )?;
-                if let Some(slot) = &state.slot {
-                    let _ = slot.clear_deleted();
-                }
-                Ok(report)
-            }
-            RevertTarget::Chapter(name) => {
-                let is_package = name == *head.opf_entry()
-                    || head.nav_name() == Some(&name)
-                    || head.ncx_name() == Some(&name);
-                if is_package {
-                    return Err(Error::NotEditable(
-                        "The contents change with the book, so only the whole book can be reverted."
-                            .to_owned(),
-                    ));
-                }
-                let backup_zip = ZipIndex::parse(&backup, &self.limits)?;
-                let (Some(old), Some(new)) = (backup_zip.entry(&name), head.zip().entry(&name))
-                else {
-                    return Err(Error::NotEditable(
-                        "This chapter was added or removed since the backup, so only the whole book can be reverted."
-                            .to_owned(),
-                    ));
-                };
-                if old.crc32 == new.crc32 && old.inflated == new.inflated {
-                    return Ok(CommitReport::nothing_to_do());
-                }
-                let mut bytes = backup_zip.read_entry(&backup, old, &self.limits)?;
-                let gone: BTreeSet<EntryName> = backup_zip
-                    .entries()
-                    .iter()
-                    .map(|entry| entry.name.clone())
-                    .filter(|entry| head.zip().entry(entry).is_none())
-                    .collect();
-                let mut warnings = Vec::new();
-                if let Some(unwrapped) = unwrap_links(&bytes, &name, &gone, &self.limits)? {
-                    bytes = unwrapped.bytes;
-                    warnings = unwrapped.warnings;
-                    let current = head.zip().read_entry(head.source(), new, &self.limits)?;
-                    if current == bytes {
-                        return Ok(CommitReport::nothing_to_do());
-                    }
-                }
-                let entry = NewEntry::deflate(name.clone(), &bytes);
-                let mut changes = Replacements(HashMap::from([(name, entry)]));
-                let mut report = self.commit(
-                    &mut state,
-                    &head,
-                    Payload::Rewrite(&mut changes),
-                    None,
-                    Cause::Save,
-                )?;
-                report.warnings.append(&mut warnings);
-                Ok(report)
-            }
-        }
+        self.original_rows(&mut state)
     }
 
     pub fn export_copy(&self, dest: &Path) -> Result<(), Error> {
@@ -775,13 +652,7 @@ impl Book {
                 let _lock = self.data.lock()?;
                 let entry = NewEntry::deflate(name.clone(), &planned.bytes);
                 let mut changes = Replacements(HashMap::from([(name, entry)]));
-                let report = self.commit(
-                    &mut state,
-                    &head,
-                    Payload::Rewrite(&mut changes),
-                    None,
-                    Cause::Save,
-                )?;
+                let report = self.commit(&mut state, &head, &mut changes, None, Cause::Save)?;
                 let mut warnings = planned.warnings;
                 warnings.extend(report.warnings.iter().cloned());
                 (
@@ -967,13 +838,7 @@ impl Book {
                     .collect(),
                 delta: plan.delta,
             };
-            self.commit(
-                &mut state,
-                &head,
-                Payload::Rewrite(&mut changes),
-                sidecar,
-                Cause::Save,
-            )?
+            self.commit(&mut state, &head, &mut changes, sidecar, Cause::Save)?
         };
         report.warnings.append(&mut warnings);
         let current = self.read();
@@ -1151,33 +1016,21 @@ impl Book {
         }
         let _lock = self.data.lock()?;
         let head = self.read();
-        self.commit(
-            &mut state,
-            &head,
-            Payload::Rewrite(changes),
-            None,
-            Cause::Save,
-        )
+        self.commit(&mut state, &head, changes, None, Cause::Save)
     }
 
     pub(crate) fn save_changes(&self, changes: &mut dyn Changes) -> Result<CommitReport, Error> {
         let mut state = self.lock_state();
         let _lock = self.data.lock()?;
         let head = self.read();
-        self.commit(
-            &mut state,
-            &head,
-            Payload::Rewrite(changes),
-            None,
-            Cause::Save,
-        )
+        self.commit(&mut state, &head, changes, None, Cause::Save)
     }
 
     fn commit(
         &self,
         state: &mut WriterState,
         head: &Reader<File>,
-        payload: Payload<'_>,
+        changes: &mut dyn Changes,
         deleted: Option<&DeletedRecord>,
         cause: Cause,
     ) -> Result<CommitReport, Error> {
@@ -1215,64 +1068,41 @@ impl Book {
         hit(Step::TempCreated).map_err(save_failed)?;
 
         let mut out = HashingOut::new(TempWriter(file));
-        let label = match &payload {
-            Payload::Rewrite(changes) => changes.label().map(str::to_owned),
-            Payload::Restore { .. } => None,
-        };
-        let (rewritten, spine_delta, restoring) = match payload {
-            Payload::Rewrite(changes) => {
-                let rewritten = rewrite(head.source(), head.zip(), changes, &self.limits, &mut out)
-                    .map_err(as_save_error)?;
-                (Some(rewritten), changes.spine_delta(), None)
-            }
-            Payload::Restore { backup, hash } => {
-                let len = backup.len().map_err(save_failed)?;
-                out.copy_from(backup, 0..len).map_err(save_failed)?;
-                (None, 0, Some(hash))
-            }
-        };
+        let label = changes.label().map(str::to_owned);
+        let rewritten = rewrite(head.source(), head.zip(), changes, &self.limits, &mut out)
+            .map_err(as_save_error)?;
+        let spine_delta = changes.spine_delta();
         let (TempWriter(file), hash, bytes_written, times) = out.finish().map_err(save_failed)?;
         phases.read = times.read;
         phases.hash = times.hash;
         phases.write = times.write;
         hit(Step::TempWritten).map_err(save_failed)?;
-        if restoring.is_some_and(|expected| expected != hash) {
-            return Err(would_break("The backup changed while it was being read"));
-        }
 
         let mut warnings = Vec::new();
         let timer = Instant::now();
         let (rows, file_before, origin) = (head.rows().len(), slot.ledger.head, slot.ledger.base);
         let label = label.as_deref();
         let record = move |changes| cause.record(rows, file_before, hash, origin, changes, label);
-        let written = match self.original {
-            Original::Copy => None,
-            Original::FromHistory => {
-                let source = File::open(&temp.path).map_err(save_failed)?;
-                let zip = ZipIndex::parse(&source, &self.limits).map_err(would_break)?;
-                Some((source, zip))
-            }
+        let source = File::open(&temp.path).map_err(save_failed)?;
+        let zip = ZipIndex::parse(&source, &self.limits).map_err(would_break)?;
+        let written = history::Written {
+            zip: &zip,
+            source: &source,
         };
-        let written = written
-            .as_ref()
-            .map(|(source, zip)| history::Written { zip, source });
-        let staged = rewritten.as_ref().map(|rewritten| {
-            let names = history::rewritten_names(head, rewritten);
-            history::start(
-                &mut state.history,
-                head,
-                written.as_ref(),
-                names,
-                &self.limits,
-                record,
-            )
-        });
+        let staged = history::start(
+            &mut state.history,
+            head,
+            &written,
+            history::rewritten_names(head, &rewritten),
+            &self.limits,
+            record,
+        );
         phases.history = timer.elapsed();
 
         let timer = Instant::now();
         sync_file(&file, Step::TempSynced).map_err(save_failed)?;
         phases.sync_temp = timer.elapsed();
-        let mut syncing = staged.map(|staged| staged.map(Syncing::spawn));
+        let syncing = staged.map(Syncing::spawn);
         let new_stamp = FileStamp::of(&file.metadata().map_err(save_failed)?);
         drop(file);
 
@@ -1280,9 +1110,7 @@ impl Book {
         let reopened = File::open(&temp.path).map_err(save_failed)?;
         let mut reader = Reader::open(reopened, self.limits).map_err(would_break)?;
         reader.keep_session(head.session());
-        if let Some(rewritten) = &rewritten {
-            verify_rewrite(&reader, head, rewritten, spine_delta, &self.limits)?;
-        }
+        verify_rewrite(&reader, head, &rewritten, spine_delta, &self.limits)?;
         phases.verify = timer.elapsed();
         hit(Step::TempVerified).map_err(save_failed)?;
 
@@ -1298,34 +1126,11 @@ impl Book {
             slot.write_deleted(record).map_err(save_failed)?;
         }
 
-        if syncing.is_none() {
-            let names = history::diffed_names(head, &reader);
-            syncing = Some(
-                history::start(
-                    &mut state.history,
-                    head,
-                    written.as_ref(),
-                    names,
-                    &self.limits,
-                    record,
-                )
-                .map(Syncing::spawn),
-            );
-        }
-
         let timer = Instant::now();
         let pending = slot.set_pending(hash).map_err(save_failed);
-        let recorded =
-            match syncing.map(|started| started.and_then(|sync| sync.finish(&mut state.history))) {
-                Some(Err(detail)) if self.original == Original::FromHistory => {
-                    Err(history_refusal(&detail))
-                }
-                Some(Err(detail)) => {
-                    warnings.push(history_warning(&detail));
-                    Ok(())
-                }
-                _ => Ok(()),
-            };
+        let recorded = syncing
+            .and_then(|sync| sync.finish(&mut state.history))
+            .map_err(|detail| history_refusal(&detail));
         phases.ledger_pending = timer.elapsed();
         let replaced = pending.and(recorded).and_then(|()| {
             let timer = Instant::now();
@@ -1384,16 +1189,12 @@ impl Book {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(reader);
 
-        let entries_rewritten = rewritten
-            .as_ref()
-            .map_or(0, |rewritten| rewritten.rewritten.len() as u32);
+        let entries_rewritten = rewritten.rewritten.len() as u32;
         Ok(CommitReport {
             bytes_written,
             entries_rewritten,
             entries_copied: total_entries - entries_rewritten,
-            mimetype_normalised: rewritten
-                .as_ref()
-                .is_some_and(|rewritten| rewritten.mimetype_normalised),
+            mimetype_normalised: rewritten.mimetype_normalised,
             warnings,
             phases,
         })
@@ -1448,16 +1249,6 @@ fn history_refusal(detail: &str) -> Error {
     Error::SaveFailed(format!(
         "This save could not be added to the book's history, so the book was not changed. {detail}"
     ))
-}
-
-fn history_warning(detail: &str) -> String {
-    format!("The book was saved, but this save could not be added to its history. {detail}")
-}
-
-fn no_usable_backup() -> Error {
-    Error::NotEditable(
-        "This book has no backup that matches this file, so nothing can be reverted.".to_owned(),
-    )
 }
 
 fn as_save_error(error: Error) -> Error {

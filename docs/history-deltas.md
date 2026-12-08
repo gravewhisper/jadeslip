@@ -1,6 +1,6 @@
 # Store each save's old chapters as deltas
 
-Status: built for `Original::FromHistory`. The throwaway prototype that measured the options is in `bench/history-patches/`.
+Status: built. History is the only way the original is kept, and no edit writes a copy of the EPUB. The throwaway prototype that measured the options is in `bench/history-patches/`.
 
 ## The problem
 
@@ -49,15 +49,13 @@ When a later save changes that chapter again, the version it replaces gets store
 
 The save stores `Form::Packed` instead when the chain for that entry would pass `MAX_CHAIN`. That keeps the worst-case rebuild at 64 steps, as git's `pack.depth` does.
 
-### The original copy becomes optional
+### No original copy
 
-A `LibraryConfig` flag, `keep_original_copy`, decides whether the first edit writes `backups/book.epub`. The desktop keeps it on. The phone turns it off.
+At first a `LibraryConfig` setting chose whether the first edit wrote `backups/book.epub`, and the desktop kept the copy. Both apps then moved to history, and the copy was removed. Now:
 
-With the flag off:
-
-1. **Put back the original** restores the oldest history point for the whole book, instead of reading the backup slot.
-2. Pruning never drops the oldest point. Points older than the cutoff fold into it, the way they already fold into the kept point before them. Today, points before the first kept point are dropped.
-3. A save whose history write fails is refused. Today it goes through with a warning and leaves a gap.
+1. **Put back the original** restores the oldest history point for the whole book.
+2. Pruning never drops the oldest point. Points older than the cutoff fold into it, as they fold into any kept point.
+3. A save whose history write fails is refused, so a failed write never leaves a gap.
 
 ### Integrity
 
@@ -67,7 +65,7 @@ A damaged version breaks the chain for that one entry at that point and older. O
 
 ### Retention squashes points
 
-Clearing old history merges points. It does not delete the way back. A dropped point's versions fold into the kept point before it, so the kept point stores the difference between itself and the next kept point. With the flag off, the oldest point is always kept, so the original can always be rebuilt. Only the in-between steps go away, as with a git squash.
+Clearing old history merges points. It does not delete the way back. A dropped point's versions fold into the kept point before it, so the kept point stores the difference between itself and the next kept point. The oldest point is always kept, so the original can always be rebuilt. Only the in-between steps go away, as with a git squash.
 
 ### Book identity
 
@@ -77,7 +75,7 @@ Clearing old history merges points. It does not delete the way back. A dropped p
 
 Old logs need no rewrite, because both forms are already readable. New saves write deltas from the first save after the update.
 
-On the phone, an existing original copy is deleted only after the oldest point rebuilds every entry with the CRC-32 and length that the copy holds. If any entry fails that check, the copy stays.
+A `book.epub` copy left by an older build is no longer read or released. It stays in the book's data folder, where Storage counts it with the rest, until that data is deleted.
 
 ## Open questions
 
