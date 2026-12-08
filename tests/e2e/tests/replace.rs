@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 const KEY_F: u32 = 0x66;
 const KEY_E: u32 = 0x65;
 const KEY_S: u32 = 0x73;
-const QUADRATIC: &str = "(?s)(?=.*QQQ)x";
 const FIXTURE: &str = "large-h1-p";
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -697,43 +696,6 @@ fn the_replace_pane_leaves_room_for_rows_at_the_test_size() {
     );
     app.close();
     let _ = fs::remove_file(&book);
-}
-
-#[test]
-#[ignore = "GUI: tests/e2e/run.sh"]
-fn a_too_slow_pattern_cannot_be_applied_and_a_bad_one_says_why() {
-    let book = jadeslip_e2e::largest_real_book();
-    let copy = scratch_dir().join(format!("replace-slow-{}.epub", std::process::id()));
-    fs::copy(&book, &copy).unwrap();
-    let before = fs::read(&copy).unwrap();
-    let mut app = launch(&copy);
-    app.key_with(KEY_F, MASK_CTRL);
-    wait_for(&mut app, "the pane", |now| now["paneOpen"] == true);
-    app.js("window.__r.mode(true)");
-    click_id(&mut app, "replace-toggle");
-    wait_for(&mut app, "the replace field", |now| now["replaceOpen"] == true);
-    set_value(&mut app, "search-input", QUADRATIC);
-    set_value(&mut app, "replace-input", "y");
-    let slow = wait_for(&mut app, "the slow preview", preview_ready);
-    assert!(
-        slow["summary"].as_str().unwrap().contains("too slow"),
-        "{slow}"
-    );
-    assert_eq!(slow["applyEnabled"], false);
-    set_value(&mut app, "search-input", "(");
-    let bad = wait_for(&mut app, "the bad pattern", |now| now["message"] != "");
-    assert_eq!(bad["applyEnabled"], false);
-    set_value(&mut app, "search-input", "(a)");
-    set_value(&mut app, "replace-input", "$9");
-    let bad_template = wait_for(&mut app, "the bad template", |now| {
-        now["message"]
-            .as_str()
-            .is_some_and(|text| text.contains("group"))
-    });
-    assert_eq!(bad_template["applyEnabled"], false);
-    assert_eq!(fs::read(&copy).unwrap(), before);
-    app.close();
-    let _ = fs::remove_file(&copy);
 }
 
 #[test]

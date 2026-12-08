@@ -227,6 +227,26 @@ fn a_replace_names_its_history_point_with_the_label_it_was_given() {
 }
 
 #[test]
+fn a_preview_cut_off_as_too_slow_is_refused_and_saves_nothing() {
+    let (_place, book) = Place::tiny("slow", &["<p>one word</p>", "<p>a word</p>"]);
+    let before: Vec<String> = (0..2).map(|ix| chapter_text(&book, ix)).collect();
+    let mut shown = preview(&book, &plain("word", "term"));
+    shown.limited = 1;
+    let attempt = book.apply_replace(
+        &shown,
+        &[],
+        &options(),
+        None,
+        &CancelToken::default(),
+        &mut |_, _| {},
+    );
+    assert!(matches!(attempt, Err(Error::Limit(_))));
+    let after: Vec<String> = (0..2).map(|ix| chapter_text(&book, ix)).collect();
+    assert_eq!(after, before);
+    assert!(book.history().unwrap().is_empty());
+}
+
+#[test]
 fn rows_carry_the_replacement_and_their_ordinal_is_the_chapter_position() {
     let (_place, book) = Place::tiny("rows", &["<p>aa bb aa</p>", "<p>aa</p>"]);
     let rows = rows_of(&book, &plain("aa", "<cc>"), 2);
