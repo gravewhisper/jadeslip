@@ -1,5 +1,5 @@
 use super::seam::{Step, hit, sync_dir};
-use super::{Book, CommitReport, FileStamp, WriterState, no_chapter_file};
+use super::{Book, CommitReport, FileStamp, WriterState, in_chunks, no_chapter_file};
 use crate::backup::RevertTarget;
 use crate::backup::hash_of;
 use crate::book::Reader;
@@ -24,7 +24,6 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 const MAX_NAME_CHARS: usize = 200;
-const PARALLEL_FROM: usize = 64;
 const TEXT_KINDS: [&str; 9] = [
     "xhtml", "html", "htm", "xml", "opf", "ncx", "css", "svg", "txt",
 ];
@@ -217,24 +216,8 @@ pub(super) fn start(
     record: impl FnOnce(Vec<Change>) -> Record,
 ) -> Result<Staged, String> {
     let chains = history.chains().map_err(|error| error.to_string())?;
-    let chains = &chains;
-    let frames = if names.len() < PARALLEL_FROM {
-        frames_of(head, written, chains, &names, limits).map_err(detail)?
-    } else {
-        let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
-        let per_thread = names.len().div_ceil(threads);
-        std::thread::scope(|scope| {
-            let workers: Vec<_> = names
-                .chunks(per_thread)
-                .map(|chunk| scope.spawn(move || frames_of(head, written, chains, chunk, limits)))
-                .collect();
-            workers.into_iter().try_fold(Vec::new(), |mut all, worker| {
-                all.extend(worker.join().expect("a history thread does not panic")?);
-                Ok::<_, Error>(all)
-            })
-        })
-        .map_err(detail)?
-    };
+    let frames = in_chunks(&names, |chunk| frames_of(head, written, &chains, chunk, limits))
+        .map_err(detail)?;
     let changes = names
         .into_iter()
         .zip(&frames)
@@ -466,21 +449,7 @@ fn rebuilt_all(
             })
             .collect()
     };
-    if wanted.len() < PARALLEL_FROM {
-        return rebuild(wanted);
-    }
-    let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let rebuild = &rebuild;
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = wanted
-            .chunks(wanted.len().div_ceil(threads))
-            .map(|chunk| scope.spawn(move || rebuild(chunk)))
-            .collect();
-        workers.into_iter().try_fold(Vec::new(), |mut all, worker| {
-            all.extend(worker.join().expect("a history thread does not panic")?);
-            Ok(all)
-        })
-    })
+    in_chunks(wanted, rebuild)
 }
 
 fn rows_at(

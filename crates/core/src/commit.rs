@@ -44,7 +44,7 @@ use std::time::{Duration, Instant};
 const TEMP_MARK: &str = ".jadeslip-";
 const TEMP_SUFFIX: &str = ".tmp";
 const MAX_NAME_IN_TEMP: usize = 100;
-const PARALLEL_CHECK_FROM: usize = 64;
+const PARALLEL_FROM: usize = 64;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -242,6 +242,32 @@ fn would_break(detail: impl std::fmt::Display) -> Error {
     ))
 }
 
+fn thread_stopped() -> Error {
+    Error::Book("A worker thread stopped unexpectedly, so the book was not changed.".to_owned())
+}
+
+pub(crate) fn in_chunks<I: Sync, T: Send>(
+    items: &[I],
+    work: impl Fn(&[I]) -> Result<Vec<T>, Error> + Sync,
+) -> Result<Vec<T>, Error> {
+    if items.len() < PARALLEL_FROM {
+        return work(items);
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let work = &work;
+    let joined: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = items
+            .chunks(items.len().div_ceil(threads))
+            .map(|chunk| scope.spawn(move || work(chunk)))
+            .collect();
+        workers.into_iter().map(|worker| worker.join()).collect()
+    });
+    joined.into_iter().try_fold(Vec::new(), |mut all, done| {
+        all.extend(done.map_err(|_| thread_stopped())??);
+        Ok(all)
+    })
+}
+
 #[cfg(unix)]
 fn name_bytes(name: &OsStr) -> &[u8] {
     use std::os::unix::ffi::OsStrExt;
@@ -361,21 +387,10 @@ fn verify_rewrite(
         }
         Ok(())
     };
-    if rewritten.rewritten.len() < PARALLEL_CHECK_FROM {
-        return check(&rewritten.rewritten);
-    }
-    let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let per_thread = rewritten.rewritten.len().div_ceil(threads);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = rewritten
-            .rewritten
-            .chunks(per_thread)
-            .map(|chunk| scope.spawn(|| check(chunk)))
-            .collect();
-        workers
-            .into_iter()
-            .try_for_each(|worker| worker.join().expect("a verify thread does not panic"))
+    in_chunks(&rewritten.rewritten, |chunk| {
+        check(chunk).map(|()| Vec::<()>::new())
     })
+    .map(drop)
 }
 
 impl Book {

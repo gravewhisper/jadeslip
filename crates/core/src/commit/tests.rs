@@ -2846,3 +2846,21 @@ fn a_symlink_at_a_backup_temp_name_does_not_redirect_the_write_outside() {
 }
 
 mod from_history;
+
+#[test]
+fn a_worker_thread_that_panics_gives_an_error_and_keeps_the_order_otherwise() {
+    let items: Vec<usize> = (0..PARALLEL_FROM * 4).collect();
+    let doubled = in_chunks(&items, |chunk| Ok(chunk.iter().map(|n| n * 2).collect()));
+    assert_eq!(
+        doubled.unwrap(),
+        items.iter().map(|n| n * 2).collect::<Vec<_>>()
+    );
+    let stopped = in_chunks(&items, |chunk: &[usize]| -> Result<Vec<usize>, Error> {
+        assert!(!chunk.contains(&(PARALLEL_FROM * 3)), "a worker panics");
+        Ok(chunk.to_vec())
+    });
+    match stopped {
+        Err(Error::Book(message)) => assert!(message.contains("worker thread stopped")),
+        other => panic!("expected an error, got {other:?}"),
+    }
+}
