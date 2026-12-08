@@ -715,7 +715,10 @@ fn a_too_slow_pattern_cannot_be_applied_and_a_bad_one_says_why() {
     set_value(&mut app, "search-input", QUADRATIC);
     set_value(&mut app, "replace-input", "y");
     let slow = wait_for(&mut app, "the slow preview", preview_ready);
-    assert!(slow["summary"].as_str().unwrap().contains("too slow"));
+    assert!(
+        slow["summary"].as_str().unwrap().contains("too slow"),
+        "{slow}"
+    );
     assert_eq!(slow["applyEnabled"], false);
     set_value(&mut app, "search-input", "(");
     let bad = wait_for(&mut app, "the bad pattern", |now| now["message"] != "");

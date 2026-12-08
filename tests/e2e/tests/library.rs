@@ -1002,7 +1002,7 @@ fn revert_restores_one_chapter_then_the_whole_book_with_the_restore_list() {
             .contains("2 files differ")
     );
     click_id(&mut app, "revert-chapter");
-    wait_toast(&mut app, "Chapter reverted to the original.");
+    wait_toast(&mut app, "Chapter put back as it was.");
     assert!(
         {
             let text = view(&mut app)["text"].as_str().unwrap().to_owned();
@@ -1118,7 +1118,7 @@ fn a_leftover_or_damaged_history_is_refused() {
         shown["revertText"]
             .as_str()
             .unwrap()
-            .contains("different copy"),
+            .contains("The file was changed outside Jadeslip"),
         "{shown}"
     );
     assert_eq!(shown["revertWhole"], json!(false));
@@ -1152,16 +1152,12 @@ fn a_leftover_or_damaged_history_is_refused() {
     install(&mut app);
     wait_reader(&mut app);
     palette_run(&mut app, "Put back the original");
-    wait_until(&mut app, "the put back dialog", |app| {
-        view(app)["revertOpen"] == json!(true)
-    });
-    click_id(&mut app, "revert-whole");
-    wait_until(&mut app, "the damage named", |app| {
-        view(app)["toast"]
-            .as_str()
-            .unwrap_or("")
-            .contains("is damaged, so nothing was restored.")
-    });
+    wait_toast(&mut app, "This saved version is damaged, so it cannot be used.");
+    assert_eq!(
+        view(&mut app)["revertOpen"],
+        json!(false),
+        "a damaged history offers nothing to put back"
+    );
     app.close();
     assert_eq!(fs::read(&book_two).unwrap(), kept);
     let _ = fs::remove_dir_all(&dir);

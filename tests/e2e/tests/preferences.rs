@@ -546,7 +546,7 @@ fn storage_lists_the_data_folder_and_the_book_with_its_history() {
 
 #[test]
 #[ignore = "real app: tests/e2e/headless.sh"]
-fn clean_up_now_drops_old_automatic_points_and_keeps_the_named_one_and_the_newest() {
+fn clean_up_now_drops_old_automatic_points_and_keeps_the_original_the_named_one_and_the_newest() {
     let dir = dir_for("clean");
     let (book, data, at_snapshot) = book_with_history(&dir);
     let mut prefs = saved_prefs(&data);
@@ -569,7 +569,7 @@ fn clean_up_now_drops_old_automatic_points_and_keeps_the_named_one_and_the_newes
             .starts_with("Freed ")
     });
     wait_until(&mut app, "the storage numbers to refresh", |app| {
-        state(app)["books"][0]["points"] == json!("1 automatic, 1 named")
+        state(app)["books"][0]["points"] == json!("2 automatic, 1 named")
     });
     let after = state(&mut app);
     println!("before: {before}\nafter: {after}");
@@ -606,7 +606,7 @@ fn clean_up_now_drops_old_automatic_points_and_keeps_the_named_one_and_the_newes
         .iter()
         .map(|row| row["what"].clone())
         .collect();
-    assert_eq!(whats, [json!("Saved"), json!("keep me")]);
+    assert_eq!(whats, [json!("Saved"), json!("keep me"), json!("Saved")]);
     open_point(&mut app, "Saved");
     let changes = history(&mut app)["changes"].as_array().unwrap().clone();
     assert_eq!(changes.len(), 1, "{changes:?}");
@@ -672,7 +672,7 @@ fn a_shorter_period_asks_with_counts_and_cancel_keeps_the_old_one() {
     assert_eq!(asked["title"], json!("Remove older history?"));
     assert!(
         asked["text"].as_str().unwrap().starts_with(
-            "This removes 2 automatic history points older than 7 days from 1 book and frees "
+            "This removes 1 automatic history point older than 7 days from 1 book and frees "
         ),
         "{asked}"
     );
@@ -716,7 +716,7 @@ fn a_shorter_period_asks_with_counts_and_cancel_keeps_the_old_one() {
                 .as_str()
                 .unwrap_or("")
                 .starts_with("Freed ")
-            && shown["books"][0]["points"] == json!("1 automatic, 1 named")
+            && shown["books"][0]["points"] == json!("2 automatic, 1 named")
     });
     wait_saved(&mut app, &data, "keepSnapshots", "days7");
     app.close();

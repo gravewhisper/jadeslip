@@ -457,8 +457,8 @@ fn typing_then_undo_leaves_no_dirty_block_and_saves_nothing() {
         );
         assert_eq!(
             data_files_besides_covers(app.data_dir()),
-            [place_name(app.data_dir(), &copy.path)],
-            "no backup was made"
+            [place_name(app.data_dir(), &copy.path), "prefs.json".to_owned()],
+            "no history was written, only the place and a new install's prefs"
         );
         app.close();
         assert!(copy.bytes() == before, "the file is byte-identical");
@@ -470,7 +470,9 @@ fn typing_then_undo_leaves_no_dirty_block_and_saves_nothing() {
 fn entering_and_leaving_without_typing_sends_nothing() {
     let copy = Copy::of(&generated_book("large-h1-div-br"), "noop");
     let before = copy.bytes();
+    let ix = text_chapter(&copy.path, div_br_chapter, 0);
     let mut app = copy.open();
+    app.js(&format!("window.__t.mount({ix})"));
     let read_y = app.js("window.__t.textY()").as_f64().unwrap();
     app.key(u32::from('e'));
     until(&mut app, "Edit", IN_EDIT);
