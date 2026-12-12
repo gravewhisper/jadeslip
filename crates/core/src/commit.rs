@@ -39,12 +39,13 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const TEMP_MARK: &str = ".jadeslip-";
 const TEMP_SUFFIX: &str = ".tmp";
 const MAX_NAME_IN_TEMP: usize = 100;
 const PARALLEL_FROM: usize = 64;
+const SETTLED: Duration = Duration::from_secs(1);
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -84,6 +85,36 @@ impl FileStamp {
             ino: 0,
             len: meta.len(),
             mtime_ns,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn changed_at(meta: &Metadata) -> Option<i128> {
+    use std::os::unix::fs::MetadataExt;
+    Some(i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()))
+}
+
+#[cfg(not(unix))]
+fn changed_at(_meta: &Metadata) -> Option<i128> {
+    None
+}
+
+enum Seen {
+    Hashed(FileHash),
+    Unhashed { changed: i128 },
+}
+
+impl Seen {
+    fn at_open(file: &File, meta: &Metadata) -> io::Result<Seen> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos() as i128);
+        match changed_at(meta) {
+            Some(changed) if now - changed >= SETTLED.as_nanos() as i128 => {
+                Ok(Seen::Unhashed { changed })
+            }
+            _ => hash_of(file).map(Seen::Hashed),
         }
     }
 }
@@ -130,7 +161,7 @@ impl CommitReport {
 
 struct WriterState {
     stamp: FileStamp,
-    hash: FileHash,
+    seen: Seen,
     slot: Option<Slot>,
     history: History,
     drafts: draft::Drafts,
@@ -422,8 +453,9 @@ impl Book {
     ) -> Result<Book, Error> {
         let path = fs::canonicalize(path)?;
         let file = File::open(&path)?;
-        let stamp = FileStamp::of(&file.metadata()?);
-        let hash = hash_of(&file)?;
+        let meta = file.metadata()?;
+        let stamp = FileStamp::of(&meta);
+        let seen = Seen::at_open(&file, &meta)?;
         let reader = Reader::open(file, limits)?;
         let identity = resolve_identity(data_dir, &reader.summary().fingerprint);
         let data = BookData::new(data_dir, key_of(&identity));
@@ -436,7 +468,7 @@ impl Book {
             head: RwLock::new(Arc::new(reader)),
             writer: Mutex::new(WriterState {
                 stamp,
-                hash,
+                seen,
                 slot: None,
                 history,
                 drafts: draft::Drafts::default(),
@@ -539,7 +571,7 @@ impl Book {
             return Err(Error::ChangedOnDisk);
         }
         state.stamp = stamp;
-        state.hash = on_disk;
+        state.seen = Seen::Hashed(on_disk);
         state.slot = None;
         Ok(())
     }
@@ -1060,7 +1092,7 @@ impl Book {
         let mut phases = CommitPhases::default();
         self.check_unchanged(state)?;
         let original = self.check_writable()?;
-        let (stamp, seen) = (state.stamp, state.hash);
+        let (stamp, seen) = (state.stamp, self.file_hash(state)?);
         if state
             .slot
             .as_ref()
@@ -1198,7 +1230,7 @@ impl Book {
         phases.total = started.elapsed();
 
         state.stamp = new_stamp;
-        state.hash = hash;
+        state.seen = Seen::Hashed(hash);
         let total_entries = reader.zip().entries().len() as u32;
         *self
             .head

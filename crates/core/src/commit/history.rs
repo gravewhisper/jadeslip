@@ -1,5 +1,5 @@
 use super::seam::{Step, hit, sync_dir};
-use super::{Book, CommitReport, FileStamp, WriterState, in_chunks, no_chapter_file};
+use super::{Book, CommitReport, FileStamp, Seen, WriterState, in_chunks, no_chapter_file};
 use crate::backup::RevertTarget;
 use crate::backup::hash_of;
 use crate::book::Reader;
@@ -645,7 +645,7 @@ impl Book {
             let _ = slot.settle(incoming_hash);
         }
         state.stamp = FileStamp::of(&fs::metadata(&self.path)?);
-        state.hash = incoming_hash;
+        state.seen = Seen::Hashed(incoming_hash);
         *self
             .head
             .write()

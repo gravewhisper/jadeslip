@@ -1,5 +1,5 @@
-use super::{Book, FileStamp, WriterState};
-use crate::backup::{hex, parse_hex};
+use super::{Book, FileStamp, Seen, WriterState, changed_at};
+use crate::backup::{hash_of, hex, parse_hex};
 use crate::edit::BlockEdits;
 use crate::library::{now_ms, write_file};
 use crate::{ChapterIx, Error, FileHash};
@@ -248,7 +248,18 @@ impl Book {
         if FileStamp::of(&meta) != state.stamp {
             return Err(Error::ChangedOnDisk);
         }
-        Ok(state.hash)
+        let changed = match state.seen {
+            Seen::Hashed(hash) => return Ok(hash),
+            Seen::Unhashed { changed } => changed,
+        };
+        let file = File::open(&self.path)?;
+        let meta = file.metadata()?;
+        if FileStamp::of(&meta) != state.stamp || changed_at(&meta) != Some(changed) {
+            return Err(Error::ChangedOnDisk);
+        }
+        let hash = hash_of(&file)?;
+        state.seen = Seen::Hashed(hash);
+        Ok(hash)
     }
 
     fn fits(&self, state: &mut WriterState, stored: &Stored<BlockEdits>) -> bool {

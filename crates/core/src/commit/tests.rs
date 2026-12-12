@@ -2686,11 +2686,27 @@ fn opening_a_book_whose_long_name_shares_its_start_keeps_this_books_save_in_prog
 }
 
 #[test]
+fn a_book_opened_long_after_it_was_written_saves_and_puts_back_the_original() {
+    let scratch = Scratch::new("aged-open-save");
+    let path = scratch.place(&fixture(SMALL));
+    let original = entries_of(&path);
+    std::thread::sleep(SETTLED + Duration::from_millis(100));
+    let book = scratch.open();
+    edit_first_chapter(&book, "QQQAGED");
+    assert_ne!(entries_of(&path), original);
+    book.revert(RevertTarget::WholeBook).unwrap();
+    assert_eq!(entries_of(&path), original);
+}
+
+#[test]
 fn a_same_size_outside_edit_that_keeps_its_mtime_is_not_overwritten() {
     use std::os::unix::fs::FileExt;
-    for saved_first in [false, true] {
+    for (saved_first, aged) in [(false, false), (true, false), (false, true)] {
         let scratch = Scratch::new("same-size-outside-edit");
         let path = scratch.place(&fixture(SMALL));
+        if aged {
+            std::thread::sleep(SETTLED + Duration::from_millis(100));
+        }
         let book = scratch.open();
         if saved_first {
             edit_first_chapter(&book, "edited");
@@ -2720,7 +2736,7 @@ fn a_same_size_outside_edit_that_keeps_its_mtime_is_not_overwritten() {
         let result = book.save_entries(vec![entry]);
         assert!(
             matches!(result, Err(Error::ChangedOnDisk)),
-            "saved first = {saved_first}: the outside edit was replaced without a warning: {:?}, file still holds outside edit = {}",
+            "saved first = {saved_first}, aged = {aged}: the outside edit was replaced without a warning: {:?}, file still holds outside edit = {}",
             result.map(|report| report.bytes_written),
             fs::read(&path).unwrap() == outside_bytes
         );

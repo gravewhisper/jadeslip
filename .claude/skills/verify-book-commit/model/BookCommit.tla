@@ -16,12 +16,12 @@ VARIABLES
     bookVis, bookCands, gen, synced, quiet,
     ledVis, ledDur, created, order,
     lock,
-    pc, stamp, open, slot, mem, newv, revert, myGen, recheckGen,
+    pc, stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen,
     nextVer, commits, crashes, cuts, externals,
     missed, clobbered
 
 fsVars == <<bookVis, bookCands, gen, synced, quiet, ledVis, ledDur, created, order>>
-procVars == <<pc, stamp, open, slot, mem, newv, revert, myGen, recheckGen>>
+procVars == <<pc, stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen>>
 countVars == <<nextVer, commits, crashes, cuts, externals>>
 flagVars == <<missed, clobbered>>
 vars == <<fsVars, lock, procVars, countVars, flagVars>>
@@ -45,6 +45,8 @@ Recovered(l, cur) ==
 
 StampSame(p) == \A g \in (stamp[p] + 1)..gen : g \in quiet
 
+ChangedSinceOpen(p) == deferred[p] /\ gen # stamp[p] /\ Mutant # "defer_without_ctime"
+
 HasAnySlot == \E b \in Vers : ledVis[b] # NoLed
 
 Init ==
@@ -55,6 +57,7 @@ Init ==
     /\ pc = [p \in Procs |-> "closed"]
     /\ stamp = [p \in Procs |-> 0]
     /\ open = [p \in Procs |-> NONE]
+    /\ deferred = [p \in Procs |-> FALSE]
     /\ slot = [p \in Procs |-> NONE]
     /\ mem = [p \in Procs |-> NoLed]
     /\ newv = [p \in Procs |-> NONE]
@@ -79,6 +82,7 @@ OpenBook(p) ==
     /\ bookVis # TORN
     /\ stamp' = [stamp EXCEPT ![p] = gen]
     /\ open' = [open EXCEPT ![p] = bookVis]
+    /\ \E later \in BOOLEAN : deferred' = [deferred EXCEPT ![p] = later]
     /\ slot' = [slot EXCEPT ![p] = NONE]
     /\ mem' = [mem EXCEPT ![p] = NoLed]
     /\ Goto(p, IF HasAnySlot THEN "o_recover" ELSE "idle")
@@ -97,12 +101,12 @@ OpenRecover(p) ==
           /\ UNCHANGED <<bookCands, ledVis, ledDur>>
     /\ Goto(p, "idle")
     /\ UNCHANGED <<bookVis, gen, synced, quiet, created, order, lock,
-                   stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 CloseBook(p) ==
     /\ pc[p] = "idle"
     /\ Goto(p, "closed")
-    /\ UNCHANGED <<fsVars, lock, stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+    /\ UNCHANGED <<fsVars, lock, stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 StartSave(p) ==
     /\ pc[p] = "idle"
@@ -110,7 +114,7 @@ StartSave(p) ==
     /\ commits' = commits + 1
     /\ revert' = [revert EXCEPT ![p] = FALSE]
     /\ Goto(p, "c_lock")
-    /\ UNCHANGED <<fsVars, lock, stamp, open, slot, mem, newv, myGen, recheckGen,
+    /\ UNCHANGED <<fsVars, lock, stamp, open, deferred, slot, mem, newv, myGen, recheckGen,
                    nextVer, crashes, cuts, externals, flagVars>>
 
 StartRevert(p) ==
@@ -119,7 +123,7 @@ StartRevert(p) ==
     /\ commits' = commits + 1
     /\ revert' = [revert EXCEPT ![p] = TRUE]
     /\ Goto(p, "c_lock")
-    /\ UNCHANGED <<fsVars, lock, stamp, open, slot, mem, newv, myGen, recheckGen,
+    /\ UNCHANGED <<fsVars, lock, stamp, open, deferred, slot, mem, newv, myGen, recheckGen,
                    nextVer, crashes, cuts, externals, flagVars>>
 
 TakeLock(p) ==
@@ -130,19 +134,21 @@ TakeLock(p) ==
        \/ /\ lock # FREE
           /\ Goto(p, "idle")
           /\ UNCHANGED lock
-    /\ UNCHANGED <<fsVars, stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+    /\ UNCHANGED <<fsVars, stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 CheckUnchanged(p) ==
     /\ pc[p] = "c_check"
     /\ LET moved == ~StampSame(p) /\ slot[p] # NONE /\ mem[p].head = bookVis
-       IN /\ IF StampSame(p) \/ moved
+       IN /\ IF (StampSame(p) /\ ~ChangedSinceOpen(p)) \/ moved
              THEN /\ Goto(p, IF revert[p] THEN "r_slot" ELSE "c_ensure")
                   /\ UNCHANGED lock
              ELSE Abort(p)
           /\ IF moved
              THEN /\ stamp' = [stamp EXCEPT ![p] = gen]
                   /\ open' = [open EXCEPT ![p] = bookVis]
-             ELSE UNCHANGED <<stamp, open>>
+             ELSE /\ UNCHANGED stamp
+                  /\ open' = [open EXCEPT ![p] = IF deferred[p] THEN bookVis ELSE open[p]]
+          /\ deferred' = [deferred EXCEPT ![p] = IF (StampSame(p) /\ ~ChangedSinceOpen(p)) \/ moved THEN FALSE ELSE @]
           /\ IF moved /\ Mutant # "keep_stale_slot"
              THEN /\ slot' = [slot EXCEPT ![p] = NONE]
                   /\ mem' = [mem EXCEPT ![p] = NoLed]
@@ -156,9 +162,11 @@ ShowBackupStatus(p) ==
     /\ pc[p] = "idle"
     /\ slot[p] = NONE
     /\ StampSame(p)
+    /\ ~ChangedSinceOpen(p)
     /\ FindValid(open[p]) # NONE
     /\ slot' = [slot EXCEPT ![p] = FindValid(open[p])]
     /\ mem' = [mem EXCEPT ![p] = FoundLedger(p, FindValid(open[p]))]
+    /\ deferred' = [deferred EXCEPT ![p] = FALSE]
     /\ UNCHANGED <<fsVars, lock, pc, stamp, open, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 RevertSlot(p) ==
@@ -167,7 +175,7 @@ RevertSlot(p) ==
        THEN Abort(p)
        ELSE /\ Goto(p, "c_ensure")
             /\ UNCHANGED lock
-    /\ UNCHANGED <<fsVars, stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+    /\ UNCHANGED <<fsVars, stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 RecoverThenFind(p) ==
     LET recovered == Recovered(ledVis, bookVis)
@@ -196,7 +204,7 @@ EnsureSlot(p) ==
                /\ Abort(p)
                /\ UNCHANGED <<bookCands, ledVis, ledDur, slot, mem>>
     /\ UNCHANGED <<bookVis, gen, synced, quiet, created, order,
-                   stamp, open, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 CreateLedger(p) ==
     /\ pc[p] = "c_create_ledger"
@@ -205,14 +213,14 @@ CreateLedger(p) ==
     /\ created' = [created EXCEPT ![slot[p]] = order + 1]
     /\ Goto(p, "c_temp")
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, lock,
-                   stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 WriteTemp(p) ==
     /\ pc[p] = "c_temp"
     /\ newv' = [newv EXCEPT ![p] = IF revert[p] THEN slot[p] ELSE nextVer]
     /\ nextVer' = IF revert[p] THEN nextVer ELSE nextVer + 1
     /\ Goto(p, "c_temp_sync")
-    /\ UNCHANGED <<fsVars, lock, stamp, open, slot, mem, revert, myGen, recheckGen,
+    /\ UNCHANGED <<fsVars, lock, stamp, open, deferred, slot, mem, revert, myGen, recheckGen,
                    commits, crashes, cuts, externals, flagVars>>
 
 SyncTemp(p) ==
@@ -222,7 +230,7 @@ SyncTemp(p) ==
                  [] Mutant = "settle_before_rename" -> "c_settle"
                  [] OTHER -> "c_pending")
     /\ UNCHANGED <<bookVis, bookCands, gen, quiet, ledVis, ledDur, created, order, lock,
-                   stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 SetPending(p) ==
     /\ pc[p] = "c_pending"
@@ -230,7 +238,7 @@ SetPending(p) ==
     /\ StoreLedger(slot[p], Led(mem[p].head, newv[p]))
     /\ Goto(p, "c_recheck")
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, created, order, lock,
-                   stamp, open, slot, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 Refuse(p) ==
     /\ mem' = [mem EXCEPT ![p] = Led(mem[p].head, NONE)]
@@ -246,7 +254,7 @@ RecheckStamp(p) ==
              ELSE Refuse(p)
        \/ Refuse(p)
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, created, order,
-                   stamp, open, slot, newv, revert, myGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, newv, revert, myGen, countVars, flagVars>>
 
 RenameOverBook(p) ==
     /\ pc[p] = "c_rename"
@@ -258,7 +266,7 @@ RenameOverBook(p) ==
     /\ bookCands' = bookCands \cup {newv[p]}
     /\ Goto(p, "c_dirsync")
     /\ UNCHANGED <<synced, quiet, ledVis, ledDur, created, order, lock,
-                   stamp, open, slot, mem, newv, revert, recheckGen, countVars>>
+                   stamp, open, deferred, slot, mem, newv, revert, recheckGen, countVars>>
 
 SyncBookDir(p) ==
     /\ pc[p] = "c_dirsync"
@@ -268,7 +276,7 @@ SyncBookDir(p) ==
           /\ UNCHANGED bookCands
           /\ Goto(p, IF Mutant = "settle_despite_failed_flush" THEN "c_settle" ELSE "c_done")
     /\ UNCHANGED <<bookVis, gen, synced, quiet, ledVis, ledDur, created, order, lock,
-                   stamp, open, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 Settle(p) ==
     /\ pc[p] = "c_settle"
@@ -276,12 +284,13 @@ Settle(p) ==
     /\ StoreLedger(slot[p], Led(newv[p], NONE))
     /\ Goto(p, IF Mutant = "settle_before_rename" THEN "c_recheck" ELSE "c_done")
     /\ UNCHANGED <<bookVis, bookCands, gen, synced, quiet, created, order, lock,
-                   stamp, open, slot, newv, revert, myGen, recheckGen, countVars, flagVars>>
+                   stamp, open, deferred, slot, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
 Finish(p) ==
     /\ pc[p] = "c_done"
     /\ stamp' = [stamp EXCEPT ![p] = myGen[p]]
     /\ open' = [open EXCEPT ![p] = newv[p]]
+    /\ deferred' = [deferred EXCEPT ![p] = FALSE]
     /\ Abort(p)
     /\ UNCHANGED <<fsVars, slot, mem, newv, revert, myGen, recheckGen, countVars, flagVars>>
 
@@ -291,7 +300,7 @@ Crash(p) ==
     /\ crashes' = crashes + 1
     /\ Goto(p, "closed")
     /\ lock' = IF lock = p THEN FREE ELSE lock
-    /\ UNCHANGED <<fsVars, stamp, open, slot, mem, newv, revert, myGen, recheckGen,
+    /\ UNCHANGED <<fsVars, stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen,
                    nextVer, commits, cuts, externals, flagVars>>
 
 PowerCut ==
@@ -305,7 +314,7 @@ PowerCut ==
     /\ lock' = FREE
     /\ pc' = [p \in Procs |-> "closed"]
     /\ UNCHANGED <<synced, quiet, ledDur, created, order,
-                   stamp, open, slot, mem, newv, revert, myGen, recheckGen,
+                   stamp, open, deferred, slot, mem, newv, revert, myGen, recheckGen,
                    nextVer, commits, crashes, externals, flagVars>>
 
 ExternalWrite ==
