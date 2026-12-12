@@ -17,7 +17,7 @@ MUTATIONS = [
     ("discard keeps the file", DRAFT, "    remove_quietly(&json_of(dir, id))?;\n", ""),
     ("save drops an unrecovered draft", DRAFT, "let _ = self.remove_own(state);", "let _ = self.remove_own(state);\n        for (id, _) in left_behind(&self.drafts_dir(), None) {\n            let _ = forget(&self.drafts_dir(), &id);\n        }"),
     ("save keeps the draft", COMMIT, "        self.drop_draft_locked(&state);\n", ""),
-    ("hash not refreshed by a save", COMMIT, "        state.hash = hash;\n", ""),
+    ("hash not refreshed by a save", COMMIT, "        state.seen = Seen::Hashed(hash);\n", ""),
     ("damaged draft read as absent", DRAFT, "Err(_) => return Found::Unreadable,\n    };\n    match serde_json::from_slice::<Stored<BlockEdits>>(&bytes) {\n        Ok(stored) if stored.version == DRAFT_VERSION => Found::Stored(stored),\n        _ => Found::Unreadable,", "Err(_) => return Found::Unreadable,\n    };\n    match serde_json::from_slice::<Stored<BlockEdits>>(&bytes) {\n        Ok(stored) if stored.version == DRAFT_VERSION => Found::Stored(stored),\n        _ => Found::Absent,"),
 ]
 
