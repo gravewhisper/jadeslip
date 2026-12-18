@@ -1303,6 +1303,32 @@ fn hidden_words_are_fixed_in_place_and_unsure_ones_only_reported() {
     assert_eq!(chapter_text(&book, 2), before[2]);
 }
 
+#[test]
+fn a_hidden_word_the_reader_fixed_changes_through_the_book() {
+    let (_place, book) = Place::tiny(
+        "fix-hidden",
+        &[
+            "<h1>The B**t</h1><p>A b<i>*</i>*t &amp; b**ts.</p>",
+            "<p>None.</p>",
+            "<p>B**T!</p>",
+        ],
+    );
+    let before: Vec<String> = (0..3).map(|ix| chapter_text(&book, ix)).collect();
+    let request = ReplaceRequest::hidden_word("b**t".to_owned(), "boot".to_owned());
+    let shown = preview(&book, &request);
+    assert_eq!((shown.matches, shown.changes, shown.chapters), (3, 3, 2));
+    let applied = apply(&book, &shown, &[]);
+    assert_eq!((applied.changes, applied.chapters), (3, 2));
+    assert_eq!(
+        chapter_text(&book, 0),
+        before[0]
+            .replace("B**t", "Boot")
+            .replace("A b<i>*</i>*t", "A boot<i></i>")
+    );
+    assert_eq!(chapter_text(&book, 1), before[1]);
+    assert_eq!(chapter_text(&book, 2), before[2].replace("B**T", "BOOT"));
+}
+
 const GLUED: &str = "𝐐𝑢𝒾𝗹𝓁𝚗𝚘𝘷𝑒𝗅.𝒸𝔬𝗆";
 const GLUED_LEADING: &str = "p <anda>-n0ve1、com ";
 const DISGUISED_LINE: &str = "<p>𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel*𝒄𝗼𝑚</p>";

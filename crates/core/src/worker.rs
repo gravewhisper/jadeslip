@@ -664,7 +664,7 @@ fn chapter_job(run: &Run, chapter: ChapterIx, delay_ms: u64) -> ChapterJob {
         delay_ms,
         template: scan.and_then(|scan| match &scan.replacer {
             Replacer::Template(template) => Some(template.clone()),
-            Replacer::Literal { .. } | Replacer::Remove => None,
+            Replacer::Literal { .. } | Replacer::Found | Replacer::Remove => None,
         }),
         row_limit: scan.map_or(u32::MAX, |scan| scan.row_limit),
     }

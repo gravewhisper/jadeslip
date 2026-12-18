@@ -994,5 +994,7 @@ fn escaped_title(title: &str) -> String {
 mod disguise;
 mod words;
 
+pub(crate) use words::hidden_as;
+
 #[cfg(test)]
 mod tests;

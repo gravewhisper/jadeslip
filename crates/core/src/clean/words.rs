@@ -167,8 +167,10 @@ fn cased_like(word: &str, shown: &str) -> String {
         return word.to_ascii_uppercase();
     }
     let mut out = word.to_owned();
-    if shown.starts_with(|ch: char| ch.is_ascii_uppercase()) {
-        out[..1].make_ascii_uppercase();
+    if shown.starts_with(|ch: char| ch.is_ascii_uppercase())
+        && let Some(first) = out.get_mut(..1)
+    {
+        first.make_ascii_uppercase();
     }
     out
 }
@@ -295,6 +297,34 @@ pub(crate) fn hidden_words(text: &str) -> Vec<Word> {
         found.sort_by_key(|word| word.at.start);
     }
     found
+}
+
+pub(crate) fn hidden_as(text: &str, hidden: &str, word: &str) -> Vec<(Range<usize>, String)> {
+    let plain = text.to_ascii_lowercase();
+    let wanted = hidden.to_ascii_lowercase();
+    let apart = |at: &Range<usize>| {
+        let before = text[..at.start].chars().next_back();
+        let mut after = text[at.end..].chars();
+        let (next, second) = (after.next(), after.next());
+        let dotted = next == Some('.') && second.is_some_and(char::is_alphanumeric);
+        !before.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '*' | '.' | '+'))
+            && !next.is_some_and(|ch| ch.is_alphanumeric() || matches!(ch, '*' | '+'))
+            && !dotted
+    };
+    plain
+        .match_indices(&wanted)
+        .map(|(at, _)| at..at + wanted.len())
+        .filter(apart)
+        .map(|at| {
+            let shown = &text[at.clone()];
+            let fixed = if word.bytes().any(|byte| byte.is_ascii_uppercase()) && shown == hidden {
+                word.to_owned()
+            } else {
+                cased_like(&word.to_ascii_lowercase(), shown)
+            };
+            (at, fixed)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -432,5 +462,30 @@ mod tests {
         ] {
             untouched(text);
         }
+    }
+
+    #[test]
+    fn a_word_the_reader_fixed_changes_everywhere_it_stands_alone() {
+        let fixed = |text: &str, hidden: &str, word: &str| {
+            let mut out = text.to_owned();
+            for (at, word) in hidden_as(text, hidden, word).into_iter().rev() {
+                out.replace_range(at, &word);
+            }
+            out
+        };
+        assert_eq!(
+            fixed("B**t, b**t! “B**T” ab**t b**ts b**t* b**t.", "b**t", "boot"),
+            "Boot, boot! “BOOT” ab**t b**ts b**t* boot."
+        );
+        assert_eq!(
+            fixed("F*** f**** f***.", "f***", "fuck"),
+            "Fuck f**** fuck."
+        );
+        assert_eq!(
+            fixed("d.e.m.o.n d.e.m.o.n.s D.e.m.o.n.", "d.e.m.o.n", "demon"),
+            "demon d.e.m.o.n.s Demon."
+        );
+        assert_eq!(fixed("t***y t***y", "t***y", "Tiffany"), "Tiffany Tiffany");
+        assert_eq!(fixed("é***", "é***", "épée"), "épée");
     }
 }

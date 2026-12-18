@@ -1,5 +1,5 @@
 use crate::book::ChapterRow;
-use crate::clean::{Change, Chapter, CleanRule, find};
+use crate::clean::{Change, Chapter, CleanRule, find, hidden_as};
 use crate::replace::Replacer;
 use crate::worker::{self, InProcessEngine};
 use crate::zip::ReadAt;
@@ -74,6 +74,10 @@ pub enum Query {
     },
     Clean {
         rules: Vec<CleanRule>,
+    },
+    HiddenWord {
+        hidden: String,
+        word: String,
     },
 }
 
@@ -547,6 +551,36 @@ fn clean_chapter(run: &Run, rules: &[CleanRule], chapter: ChapterIx) -> Result<V
         .collect())
 }
 
+type Swaps = Vec<(Range<usize>, String)>;
+
+fn swap_chapter(
+    run: &Run,
+    swaps_in: &dyn Fn(&str) -> Swaps,
+    chapter: ChapterIx,
+) -> Result<Vec<Hit>, Error> {
+    let visible = run.reader.visible_text(chapter)?;
+    let rows = run
+        .scan
+        .as_ref()
+        .map_or(usize::MAX, |scan| scan.row_limit as usize);
+    Ok(swaps_in(visible.as_str())
+        .into_iter()
+        .enumerate()
+        .map(|(row, (at, text))| {
+            let hit = if row < rows {
+                hit_at(&visible, at.start, at.end)
+            } else {
+                counted_hit(&visible, at.start, at.end)
+            };
+            Hit {
+                same: visible.as_str()[at] == text,
+                replaced: Some(text),
+                ..hit
+            }
+        })
+        .collect())
+}
+
 fn searched(found: Result<Vec<Hit>, Error>) -> Outcome {
     match found {
         Ok(hits) => Outcome::Hits(hits),
@@ -592,6 +626,19 @@ fn start_clean(run: &Arc<Run>, rules: &Arc<Vec<CleanRule>>) {
         std::thread::spawn(move || {
             chapter_thread(&run, |chapter| {
                 searched(clean_chapter(&run, &rules, chapter))
+            });
+        });
+    }
+}
+
+fn start_swaps(run: &Arc<Run>, swaps_in: impl Fn(&str) -> Swaps + Send + Sync + 'static) {
+    let swaps_in = Arc::new(swaps_in);
+    for _ in 0..run.options.threads.max(1) {
+        let run = run.clone();
+        let swaps_in = swaps_in.clone();
+        std::thread::spawn(move || {
+            chapter_thread(&run, |chapter| {
+                searched(swap_chapter(&run, &*swaps_in, chapter))
             });
         });
     }
@@ -761,6 +808,11 @@ pub(crate) fn run_search(
         },
         Query::Clean { rules } if rules.is_empty() => return SearchEnd::Done,
         Query::Clean { rules } => start_clean(&run, &Arc::new(rules.clone())),
+        Query::HiddenWord { hidden, .. } if hidden.is_empty() => return SearchEnd::Done,
+        Query::HiddenWord { hidden, word } => {
+            let (hidden, word) = (hidden.clone(), word.clone());
+            start_swaps(&run, move |text| hidden_as(text, &hidden, &word));
+        }
     }
     let mut emitter = Emitter {
         run: &run,
@@ -770,8 +822,8 @@ pub(crate) fn run_search(
         limited: 0,
         capped: false,
         deadline: match query {
-            Query::Literal { .. } | Query::Clean { .. } => Duration::MAX,
             Query::Regex { .. } => options.book_deadline,
+            _ => Duration::MAX,
         },
     };
     emitter.drive(cancel)

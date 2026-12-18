@@ -52,6 +52,14 @@ impl ReplaceRequest {
         ReplaceRequest::new(Query::Clean { rules }, String::new())
     }
 
+    pub fn hidden_word(hidden: String, word: String) -> ReplaceRequest {
+        let query = Query::HiddenWord {
+            hidden,
+            word: word.clone(),
+        };
+        ReplaceRequest::new(query, word)
+    }
+
     fn replacer(&self) -> Replacer {
         match &self.query {
             Query::Literal { .. } => Replacer::Literal {
@@ -60,6 +68,7 @@ impl ReplaceRequest {
             },
             Query::Regex { .. } => Replacer::Template(self.replacement.clone()),
             Query::Clean { .. } => Replacer::Remove,
+            Query::HiddenWord { .. } => Replacer::Found,
         }
     }
 
@@ -92,6 +101,7 @@ pub(crate) enum Replacer {
         variants: Vec<CaseVariant>,
     },
     Template(String),
+    Found,
     Remove,
 }
 
@@ -103,7 +113,7 @@ impl Replacer {
                 .iter()
                 .find(|variant| variant.matched == matched)
                 .map(|variant| variant.replacement.as_str()),
-            Replacer::Template(_) | Replacer::Remove => None,
+            Replacer::Template(_) | Replacer::Found | Replacer::Remove => None,
         }
     }
 }
@@ -583,7 +593,7 @@ impl ApplyPlan {
             let (start, end) = (hit.range.start as usize, hit.range.end as usize);
             let text = match &self.replacer {
                 Replacer::Literal { .. } => self.replacer.literal_for(&visible[start..end]),
-                Replacer::Template(_) => hit.replaced.as_deref(),
+                Replacer::Template(_) | Replacer::Found => hit.replaced.as_deref(),
                 Replacer::Remove => None,
             }
             .ok_or_else(changed_since_preview)?;
