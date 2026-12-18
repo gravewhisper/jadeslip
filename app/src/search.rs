@@ -105,6 +105,7 @@ pub struct PreviewView {
     chapters: u32,
     skipped: u64,
     spanning: u64,
+    same: u64,
     limited: u32,
     unreadable: u32,
     touched: Vec<TouchedChapter>,
@@ -119,6 +120,7 @@ impl From<&ReplacePreview> for PreviewView {
             chapters: preview.chapters,
             skipped: preview.skipped,
             spanning: preview.spanning,
+            same: preview.same,
             limited: preview.limited,
             unreadable: preview.unreadable,
             touched: preview.touched.clone(),
@@ -405,6 +407,7 @@ pub enum ApplyEnd {
     Done {
         changes: u64,
         titles: u64,
+        words: u64,
         chapters: u32,
         warnings: Vec<String>,
     },
@@ -424,6 +427,7 @@ fn end_of(result: Result<AppliedReplace, Error>) -> ApplyEnd {
         Ok(applied) => ApplyEnd::Done {
             changes: applied.changes,
             titles: applied.titles,
+            words: applied.words,
             chapters: applied.chapters,
             warnings: applied.report.warnings,
         },

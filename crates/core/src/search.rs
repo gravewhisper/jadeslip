@@ -515,15 +515,17 @@ fn clean_chapter(run: &Run, rules: &[CleanRule], chapter: ChapterIx) -> Result<V
         .map(|(row, change)| {
             let range = match &change {
                 Change::Trim { range, .. } => *range,
+                Change::Reveal(hidden) => hidden.range,
                 Change::Remove { .. } | Change::Retitle(_) => found.paras[change.para()].vis,
             };
             let (start, end) = (range.start as usize, range.end as usize);
             let replaced = match &change {
-                Change::Retitle(fix) => fix.title.clone(),
-                Change::Remove { .. } | Change::Trim { .. } => String::new(),
+                Change::Retitle(fix) => Some(fix.title.clone()),
+                Change::Reveal(hidden) => hidden.word.clone(),
+                Change::Remove { .. } | Change::Trim { .. } => Some(String::new()),
             };
             let context = |snippet: &str| match &change {
-                Change::Trim { .. } if row < rows => snippet.to_owned(),
+                Change::Trim { .. } | Change::Reveal(_) if row < rows => snippet.to_owned(),
                 _ => String::new(),
             };
             Hit {
@@ -535,10 +537,10 @@ fn clean_chapter(run: &Run, rules: &[CleanRule], chapter: ChapterIx) -> Result<V
                     String::new()
                 },
                 after: context(snippet_after(text, end)),
-                replaced: Some(replaced),
+                same: replaced.is_none(),
+                replaced,
                 spans_tags: false,
                 crosses_block: false,
-                same: false,
                 rule: Some(change.rule()),
             }
         })

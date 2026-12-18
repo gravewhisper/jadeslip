@@ -6,6 +6,7 @@ use crate::markup::{
 use crate::{Error, Limits, VisRange};
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -15,6 +16,7 @@ pub enum CleanRule {
     Notes,
     Heading,
     Titles,
+    Words,
 }
 
 pub struct Pattern {
@@ -26,6 +28,7 @@ pub enum Matcher {
     Patterns(&'static [Pattern]),
     RepeatedHeading,
     ChapterTitles,
+    HiddenWords,
 }
 
 pub struct RuleSpec {
@@ -80,6 +83,12 @@ pub const RULES: &[RuleSpec] = &[
         detail: "Writes each title as its number and name, such as \"28 Red Lantern Fruit\", in the heading and the contents.",
         matcher: Matcher::ChapterTitles,
     },
+    RuleSpec {
+        rule: CleanRule::Words,
+        label: "Hidden words",
+        detail: "Words the translator or a website starred or dotted out, such as \"f*ck\" or \"h.e.l.l\". Only words that can be read one way change.",
+        matcher: Matcher::HiddenWords,
+    },
 ];
 
 struct Compiled {
@@ -110,7 +119,9 @@ fn compiled() -> &'static [Compiled] {
                         max_chars: pattern.max_chars,
                     })
                     .collect(),
-                Matcher::RepeatedHeading | Matcher::ChapterTitles => Vec::new(),
+                Matcher::RepeatedHeading | Matcher::ChapterTitles | Matcher::HiddenWords => {
+                    Vec::new()
+                },
             })
             .collect()
     })
@@ -149,6 +160,14 @@ pub(crate) enum Change {
     Remove { rule: CleanRule, para: usize },
     Trim { para: usize, range: VisRange },
     Retitle(Retitle),
+    Reveal(Hidden),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Hidden {
+    pub(crate) para: usize,
+    pub(crate) range: VisRange,
+    pub(crate) word: Option<String>,
 }
 
 impl Change {
@@ -157,6 +176,7 @@ impl Change {
             Change::Remove { rule, .. } => *rule,
             Change::Trim { .. } => CleanRule::Watermark,
             Change::Retitle(_) => CleanRule::Titles,
+            Change::Reveal(_) => CleanRule::Words,
         }
     }
 
@@ -164,6 +184,7 @@ impl Change {
         match self {
             Change::Remove { para, .. } | Change::Trim { para, .. } => *para,
             Change::Retitle(retitle) => retitle.heading,
+            Change::Reveal(hidden) => hidden.para,
         }
     }
 }
@@ -751,6 +772,62 @@ fn disguised_watermarks(chapter: &Chapter, rules: &mut [Option<CleanRule>]) -> V
     trims
 }
 
+pub(crate) fn hidden_words(chapter: &Chapter) -> Vec<Hidden> {
+    let shown = |para: &Para| &chapter.text[para.vis.start as usize..para.vis.end as usize];
+    chapter
+        .paras
+        .iter()
+        .enumerate()
+        .filter(|(_, para)| !para.heading)
+        .flat_map(|(ix, para)| {
+            let at = para.vis.start;
+            words::hidden_words(shown(para))
+                .into_iter()
+                .map(move |word| Hidden {
+                    para: ix,
+                    range: VisRange {
+                        start: at + word.at.start as u32,
+                        end: at + word.at.end as u32,
+                    },
+                    word: word.fixed,
+                })
+        })
+        .collect()
+}
+
+fn add_hidden_words(
+    chapter: &Chapter,
+    rules: &[Option<CleanRule>],
+    trims: &[VisRange],
+    changes: &mut Vec<Change>,
+) {
+    let gone: HashSet<usize> = changes
+        .iter()
+        .flat_map(|change| match change {
+            Change::Remove { para, .. } => [Some(*para), None],
+            Change::Retitle(fix) => [Some(fix.heading), fix.pulled],
+            Change::Trim { .. } | Change::Reveal(_) => [None, None],
+        })
+        .flatten()
+        .collect();
+    let trimmed = |range: &VisRange| {
+        trims
+            .iter()
+            .any(|trim| range.start < trim.end && trim.start < range.end)
+    };
+    changes.extend(
+        hidden_words(chapter)
+            .into_iter()
+            .filter(|hidden| {
+                !gone.contains(&hidden.para)
+                    && rules[hidden.para] != Some(CleanRule::Watermark)
+                    && !trimmed(&hidden.range)
+            })
+            .map(Change::Reveal),
+    );
+    changes.sort_by_key(Change::para);
+}
+
 pub(crate) fn find(chapter: &Chapter, enabled: &[CleanRule]) -> Vec<Change> {
     let mut rules: Vec<Option<CleanRule>> = chapter.paras.iter().map(pattern_rule).collect();
     let trims = disguised_watermarks(chapter, &mut rules);
@@ -773,6 +850,13 @@ pub(crate) fn find(chapter: &Chapter, enabled: &[CleanRule]) -> Vec<Change> {
                 .then_some(Change::Remove { rule, para: ix })
         })
         .collect();
+    let trimmed: Vec<VisRange> = trims
+        .iter()
+        .filter_map(|trim| match trim {
+            Change::Trim { range, .. } => Some(*range),
+            _ => None,
+        })
+        .collect();
     if enabled.contains(&CleanRule::Watermark) {
         changes.extend(trims);
         changes.sort_by_key(Change::para);
@@ -780,6 +864,9 @@ pub(crate) fn find(chapter: &Chapter, enabled: &[CleanRule]) -> Vec<Change> {
     if let Some(fix) = retitled {
         let at = changes.partition_point(|change| change.para() < fix.heading);
         changes.insert(at, Change::Retitle(fix));
+    }
+    if enabled.contains(&CleanRule::Words) {
+        add_hidden_words(chapter, &rules, &trimmed, &mut changes);
     }
     changes
 }
@@ -822,12 +909,15 @@ pub(crate) fn rewrite(
     limits: &Limits,
 ) -> Result<(Vec<u8>, Vec<String>), ()> {
     let mut gone: Vec<&Para> = Vec::new();
-    let mut trimmed: Vec<VisRange> = Vec::new();
+    let mut inline: Vec<(VisRange, &str)> = Vec::new();
     let mut retitled: Option<&Retitle> = None;
     for change in changes {
         match change {
             Change::Remove { para, .. } => gone.push(&chapter.paras[*para]),
-            Change::Trim { range, .. } => trimmed.push(*range),
+            Change::Trim { range, .. } => inline.push((*range, "")),
+            Change::Reveal(hidden) => {
+                inline.push((hidden.range, hidden.word.as_deref().ok_or(())?));
+            }
             Change::Retitle(fix) => {
                 if retitled.replace(fix).is_some() {
                     return Err(());
@@ -845,9 +935,9 @@ pub(crate) fn rewrite(
         })
         .collect();
     let mut swaps: Vec<(VisRange, &str)> = gone.iter().map(|para| (para.vis, "")).collect();
-    for range in trimmed {
-        edits.extend(model.text.source_edits(range, ""));
-        swaps.push((range, ""));
+    for (range, text) in inline {
+        edits.extend(model.text.source_edits(range, text));
+        swaps.push((range, text));
     }
     if let Some(fix) = retitled {
         let heading = &chapter.paras[fix.heading];
@@ -902,6 +992,7 @@ fn escaped_title(title: &str) -> String {
 }
 
 mod disguise;
+mod words;
 
 #[cfg(test)]
 mod tests;

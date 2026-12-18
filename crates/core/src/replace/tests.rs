@@ -1249,6 +1249,60 @@ fn a_clean_applies_as_one_save_honours_exclusions_and_restores_exactly() {
     }
 }
 
+#[test]
+fn hidden_words_are_fixed_in_place_and_unsure_ones_only_reported() {
+    let chapters = [
+        "<p>“F<i>*</i>ck, that b**t,” he said &amp; left.</p><p>Read more at f*cknovelsite.com</p>",
+        "<p>Out of h.e.l.l. Out of sh*t.</p>",
+        "<p>A b*****d.</p>",
+    ];
+    let (_place, book) = Place::tiny("clean-words", &chapters);
+    let before: Vec<String> = (0..3).map(|ix| chapter_text(&book, ix)).collect();
+    let request = ReplaceRequest::clean(vec![CleanRule::Watermark, CleanRule::Words]);
+    let shown = preview(&book, &request);
+    assert_eq!((shown.matches, shown.changes, shown.same), (6, 4, 2));
+    assert_eq!(
+        shown
+            .rules
+            .iter()
+            .map(|tally| (tally.rule, tally.matches, tally.chapters))
+            .collect::<Vec<_>>(),
+        [(CleanRule::Watermark, 1, 1), (CleanRule::Words, 3, 2)]
+    );
+    let rows = rows_of(&book, &request, 100);
+    assert_eq!(
+        rows.iter()
+            .map(|(_, hit)| (hit.matched.as_str(), hit.replaced.as_deref(), hit.same))
+            .collect::<Vec<_>>(),
+        [
+            ("F*ck", Some("Fuck"), false),
+            ("b**t", None, true),
+            ("Read more at f*cknovelsite.com", Some(""), false),
+            ("h.e.l.l", Some("hell"), false),
+            ("sh*t", Some("shit"), false),
+            ("b*****d", None, true),
+        ]
+    );
+    assert_eq!(rows[1].1.before, "“F*ck, that ");
+    let applied = apply(
+        &book,
+        &shown,
+        &[ReplaceExclusion::Hit {
+            chapter: ChapterIx(1),
+            ordinal: 1,
+        }],
+    );
+    assert_eq!((applied.changes, applied.chapters), (3, 2));
+    assert_eq!(
+        chapter_text(&book, 0),
+        before[0]
+            .replace("F<i>*</i>ck", "Fuck<i></i>")
+            .replace("<p>Read more at f*cknovelsite.com</p>", "")
+    );
+    assert_eq!(chapter_text(&book, 1), before[1].replace("h.e.l.l.", "hell."));
+    assert_eq!(chapter_text(&book, 2), before[2]);
+}
+
 const GLUED: &str = "𝐐𝑢𝒾𝗹𝓁𝚗𝚘𝘷𝑒𝗅.𝒸𝔬𝗆";
 const GLUED_LEADING: &str = "p <anda>-n0ve1、com ";
 const DISGUISED_LINE: &str = "<p>𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel*𝒄𝗼𝑚</p>";

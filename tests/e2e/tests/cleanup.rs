@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 const FIXTURE: &str = "planted-junk";
 const WAIT: Duration = Duration::from_secs(60);
 const FRAME_MS: f64 = 16.7;
-const RULES: [&str; 4] = ["watermark", "notes", "heading", "titles"];
+const RULES: [&str; 5] = ["watermark", "notes", "heading", "titles", "words"];
 const TIMED_RUNS: usize = 5;
 
 const INSTALL: &str = r"(()=>{
@@ -236,6 +236,9 @@ fn expected_counts(truth: &Value) -> Vec<String> {
     RULES
         .iter()
         .map(|rule| {
+            if *rule == "words" {
+                return "None found".to_owned();
+            }
             let matches = truth["clean"]["matches"][rule].as_u64().unwrap();
             let chapters = truth["clean"]["chapters"][rule].as_u64().unwrap();
             if *rule == "titles" {

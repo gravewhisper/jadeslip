@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyChoices, setHits, toggleChapter, toggleHit } from '../../app/ui/replace-model.js';
 import {
-  allTicked, canClean, countingState, ticksIn, ticksText, doneText, removingText, exclusionsOf, failState, failedText, STALE, headerText, previewFooter, remaining, ruleCountText, statusText, summaryText, takeBatch, toggleRule, viewOf,
+  allTicked, canClean, countingState, ticksIn, ticksText, doneText, removingText, exclusionsOf, failState, failedText, STALE, headerText, noteFor, previewFooter, remaining, ruleCountText, statusText, summaryText, takeBatch, toggleRule, viewOf,
 } from '../../app/ui/cleanup-model.js';
 
 const SPECS = [
@@ -45,11 +45,11 @@ test('translator notes start unchecked, so their rows stay out until the reader 
   const state = countingState(SPECS, 4);
   assert.deepEqual(state.rules.map(({ rule, on }) => [rule, on]), [['watermark', true], ['notes', false], ['heading', true]]);
   takeBatch(state, { ...base, done: 3, groups: [group(0, [hit('watermark'), hit('notes')]), group(1, [hit('notes')])], preview: preview({ matches: 3, rules: [{ rule: 'watermark', matches: 1, chapters: 1 }, { rule: 'notes', matches: 2, chapters: 2 }, { rule: 'heading', matches: 0, chapters: 0 }] }), end: { kind: 'done' } });
-  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 1, titles: 0, chapters: 1 });
+  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 1, titles: 0, words: 0, chapters: 1 });
   assert.deepEqual(exclusionsOf(state, emptyChoices()), [{ kind: 'rule', rule: 'notes' }]);
   assert.deepEqual(viewOf(state).rows.map((row) => row.hit.rule), ['watermark']);
   toggleRule(state, 'notes');
-  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 3, titles: 0, chapters: 2 });
+  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 3, titles: 0, words: 0, chapters: 2 });
   assert.deepEqual(exclusionsOf(state, emptyChoices()), []);
 });
 
@@ -57,7 +57,7 @@ test('the finished preview fills every rule from its tally', () => {
   const state = counted();
   assert.equal(state.phase, 'ready');
   assert.deepEqual(state.rules.map((entry) => ruleCountText(state, entry)), ['2 paragraphs in 2 chapters', '2 paragraphs in 1 chapter', '1 paragraph in 1 chapter']);
-  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 5, titles: 0, chapters: 3 });
+  assert.deepEqual(remaining(state, emptyChoices()), { paragraphs: 5, titles: 0, words: 0, chapters: 3 });
   assert.equal(summaryText(remaining(state, emptyChoices())), '5 paragraphs will be removed from 3 chapters.');
   assert.equal(canClean(state, remaining(state, emptyChoices())), true);
 });
@@ -71,7 +71,7 @@ test('large counts read with separators and a rule with nothing says so', () => 
 test('an unchecked rule leaves its rows out of the count, the view and the save', () => {
   const state = toggleRule(counted(), 'notes');
   const choices = emptyChoices();
-  assert.deepEqual(remaining(state, choices), { paragraphs: 3, titles: 0, chapters: 2 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 3, titles: 0, words: 0, chapters: 2 });
   assert.deepEqual(exclusionsOf(state, choices), [{ kind: 'rule', rule: 'notes' }]);
   const view = viewOf(state);
   assert.deepEqual(view.rows.map((row) => row.hit.rule), ['heading', 'watermark', 'watermark']);
@@ -86,14 +86,14 @@ test('an unticked row keeps its place in the whole chapter after a rule is unche
   const choices = emptyChoices();
   toggleHit(choices, watermark);
   assert.deepEqual(exclusionsOf(state, choices), [{ kind: 'rule', rule: 'heading' }, { kind: 'hit', chapter: 0, ordinal: 1 }]);
-  assert.deepEqual(remaining(state, choices), { paragraphs: 3, titles: 0, chapters: 3 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 3, titles: 0, words: 0, chapters: 3 });
 });
 
 test('a skipped chapter drops all of its checked rows', () => {
   const state = counted();
   const choices = emptyChoices();
   toggleChapter(choices, state.results.rows[0]);
-  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 0, chapters: 2 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 0, words: 0, chapters: 2 });
   assert.deepEqual(exclusionsOf(state, choices), [{ kind: 'chapter', chapter: 0 }]);
 });
 
@@ -101,7 +101,7 @@ test('nothing left to remove cannot be applied', () => {
   const state = counted();
   for (const entry of state.rules) toggleRule(state, entry.rule);
   const left = remaining(state, emptyChoices());
-  assert.deepEqual(left, { paragraphs: 0, titles: 0, chapters: 0 });
+  assert.deepEqual(left, { paragraphs: 0, titles: 0, words: 0, chapters: 0 });
   assert.equal(summaryText(left), 'Nothing to change.');
   assert.equal(canClean(state, left), false);
 });
@@ -110,7 +110,7 @@ test('past the row cap the count comes from the tallies minus the unticked rows'
   const state = counted({ matches: 40000, rules: [{ rule: 'watermark', matches: 30000, chapters: 5000 }, { rule: 'notes', matches: 9999, chapters: 6000 }, { rule: 'heading', matches: 1, chapters: 1 }] });
   const choices = emptyChoices();
   toggleHit(choices, state.results.rows[1]);
-  assert.deepEqual(remaining(state, choices), { paragraphs: 39999, titles: 0, chapters: 6000 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 39999, titles: 0, words: 0, chapters: 6000 });
   assert.equal(previewFooter(state, 5), 'Showing 5 of 40,000 paragraphs. Only shown rows can be unticked.');
 });
 
@@ -158,7 +158,7 @@ test('title fixes are on by default and count as chapter titles, not paragraphs'
   assert.equal(titles.on, true);
   assert.equal(ruleCountText(state, titles), '2 chapter titles');
   const left = remaining(state, emptyChoices());
-  assert.deepEqual(left, { paragraphs: 2, titles: 2, chapters: 3 });
+  assert.deepEqual(left, { paragraphs: 2, titles: 2, words: 0, chapters: 3 });
   assert.equal(summaryText(left), '2 paragraphs will be removed and 2 chapter titles fixed, in 3 chapters.');
   assert.equal(removingText(left), 'Removing 2 paragraphs and fixing 2 chapter titles');
   assert.equal(previewFooter(state, 4), '4 changes.');
@@ -172,19 +172,19 @@ test('a title row shows the old title and the new one and can be unticked', () =
   const choices = emptyChoices();
   toggleHit(choices, row);
   assert.deepEqual(exclusionsOf(state, choices), [{ kind: 'hit', chapter: 1, ordinal: 0 }]);
-  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 1, chapters: 2 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 1, words: 0, chapters: 2 });
 });
 
 test('titles alone can be saved, and unchecking them leaves only paragraphs', () => {
   const only = countedWithTitles();
   for (const rule of ['watermark', 'notes', 'heading']) toggleRule(only, rule);
   const left = remaining(only, emptyChoices());
-  assert.deepEqual(left, { paragraphs: 0, titles: 2, chapters: 2 });
+  assert.deepEqual(left, { paragraphs: 0, titles: 2, words: 0, chapters: 2 });
   assert.equal(canClean(only, left), true);
   assert.equal(summaryText(left), '2 chapter titles will be fixed.');
   assert.equal(removingText(left), 'Fixing 2 chapter titles');
   const none = toggleRule(countedWithTitles(), 'titles');
-  assert.deepEqual(remaining(none, emptyChoices()), { paragraphs: 2, titles: 0, chapters: 2 });
+  assert.deepEqual(remaining(none, emptyChoices()), { paragraphs: 2, titles: 0, words: 0, chapters: 2 });
   assert.equal(previewFooter(none, 2), '2 paragraphs.');
 });
 
@@ -192,7 +192,7 @@ test('past the row cap titles and paragraphs are counted apart', () => {
   const state = countedWithTitles({ matches: 9000, rules: [{ rule: 'watermark', matches: 5000, chapters: 5000 }, { rule: 'notes', matches: 0, chapters: 0 }, { rule: 'heading', matches: 0, chapters: 0 }, { rule: 'titles', matches: 4000, chapters: 4000 }] });
   const choices = emptyChoices();
   toggleHit(choices, state.results.rows[0]);
-  assert.deepEqual(remaining(state, choices), { paragraphs: 5000, titles: 3999, chapters: 5000 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 5000, titles: 3999, words: 0, chapters: 5000 });
 });
 
 test('the result names the titles it fixed', () => {
@@ -213,6 +213,43 @@ test('a chapter counts its ticked changes and is all, some or none ticked', () =
   assert.equal(allTicked(ticksIn(choices, rows)), false);
   setHits(choices, rows, false);
   assert.equal(ticksText(ticksIn(choices, rows)), '0 of 3 changes');
-  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 0, chapters: 2 });
+  assert.deepEqual(remaining(state, choices), { paragraphs: 2, titles: 0, words: 0, chapters: 2 });
   assert.equal(ticksText(ticksIn(choices, rows.slice(0, 1))), '0 of 1 change');
+});
+
+const WITH_WORDS = [...WITH_TITLES, { rule: 'words', label: 'Hidden words', detail: 'Starred words.' }];
+const revealed = (from, to) => ({ ...hit('words', from), replaced: to, same: to === null });
+
+function countedWithWords() {
+  const state = countingState(WITH_WORDS, 11);
+  const groups = [group(0, [hit('watermark'), revealed('sh*t', 'shit'), revealed('b**t', null)]), group(1, [revealed('b*****d', null)])];
+  takeBatch(state, {
+    ...base, done: 3, groups, end: { kind: 'done' },
+    preview: preview({ matches: 4, same: 2, rules: [{ rule: 'watermark', matches: 1, chapters: 1 }, { rule: 'words', matches: 1, chapters: 1 }] }),
+  });
+  return state;
+}
+
+test('hidden words start on and count apart from paragraphs', () => {
+  const state = countedWithWords();
+  const left = remaining(state, emptyChoices());
+  assert.equal(ruleCountText(state, state.rules.find((entry) => entry.rule === 'words')), '1 hidden word in 1 chapter');
+  assert.deepEqual(left, { paragraphs: 1, titles: 0, words: 1, chapters: 1 });
+  assert.equal(summaryText(left), '1 paragraph will be removed and 1 hidden word fixed, in 1 chapter.');
+  assert.equal(summaryText({ ...left, titles: 2 }), '1 paragraph will be removed, and 2 chapter titles and 1 hidden word fixed, in 1 chapter.');
+  assert.equal(removingText({ ...left, paragraphs: 0 }), 'Fixing 1 hidden word');
+  assert.equal(doneText({ changes: 3, titles: 0, words: 2, chapters: 2 }), 'Removed 1 paragraph and fixed 2 hidden words, in 2 chapters.');
+  assert.equal(doneText({ changes: 2, titles: 1, words: 2, chapters: 2 }), 'Fixed 1 chapter title and 2 hidden words.');
+});
+
+test('a hidden word with two readings is listed, cannot be ticked and is never counted', () => {
+  const state = countedWithWords();
+  const choices = emptyChoices();
+  const view = viewOf(state);
+  assert.equal(view.rows.length, 4);
+  assert.equal(noteFor(state, view.rows[1].hit), 'Hidden words');
+  assert.equal(noteFor(state, view.rows[2].hit), 'Hidden word with more than one reading, so it is left as it is.');
+  assert.deepEqual(ticksIn(choices, view.byChapter.get(0)), { ticked: 2, total: 2 });
+  assert.equal(ticksText(ticksIn(choices, view.byChapter.get(1))), 'Nothing to change');
+  assert.equal(previewFooter(state, 4), '4 changes.');
 });

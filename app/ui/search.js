@@ -9,7 +9,7 @@ import {
 import { blockLength, blocksOf, pointsAt } from './textmap.js';
 import { createSearchMemory } from './search-memory.js';
 import {
-  allTicked, canClean, changesOf, exclusionsOf as cleanExclusions, failedText, headerText, labelOf, previewFooter as cleanFooter, remaining as cleanRemaining, removingText, summaryText as cleanSummary, ticksIn, ticksText, viewOf,
+  allTicked, canClean, changesOf, exclusionsOf as cleanExclusions, failedText, headerText, noteFor as cleanNote, previewFooter as cleanFooter, remaining as cleanRemaining, removingText, summaryText as cleanSummary, ticksIn, ticksText, viewOf,
 } from './cleanup-model.js';
 import { sameQuery } from './search-memory-model.js';
 
@@ -178,7 +178,7 @@ export function createSearch({ host, reveal, chapterNow, hereNow, placeNow, inRe
 
   const currentQuery = () => ({ text: input.value, regex: regexMode, matchCase: matchCase() });
   const inPreview = () => cleaning !== null || (replaceOpen && previewId === currentId);
-  const noteFor = (hit) => (cleaning ? labelOf(cleaning.state, hit.rule) : noteOf(hit));
+  const noteFor = (hit) => (cleaning ? cleanNote(cleaning.state, hit) : noteOf(hit));
 
   function forgetRows() {
     for (const slot of slots) slot.index = -1;

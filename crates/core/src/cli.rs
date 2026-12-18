@@ -113,7 +113,7 @@ pub fn clean_report(path: &Path, listing: &CleanListing, out: &mut dyn Write) ->
             let label = rule.map_or("-", |spec| spec.label);
             let matched = flat(&hit.matched);
             match (hit.rule, &hit.replaced) {
-                (Some(CleanRule::Titles), Some(new)) => {
+                (Some(CleanRule::Titles | CleanRule::Words), Some(new)) => {
                     writeln!(out, "{label}\t{}\t{matched} -> {}", chapter.0, flat(new))?;
                 }
                 _ => writeln!(out, "{label}\t{}\t{matched}", chapter.0)?,
@@ -153,10 +153,10 @@ pub fn clean_report(path: &Path, listing: &CleanListing, out: &mut dyn Write) ->
             .iter()
             .find(|spec| spec.rule == tally.rule)
             .map_or("-", |spec| spec.label);
-        let unit = if tally.rule == CleanRule::Titles {
-            "titles"
-        } else {
-            "paragraphs"
+        let unit = match tally.rule {
+            CleanRule::Titles => "titles",
+            CleanRule::Words => "words",
+            CleanRule::Watermark | CleanRule::Notes | CleanRule::Heading => "paragraphs",
         };
         writeln!(
             out,
@@ -164,6 +164,7 @@ pub fn clean_report(path: &Path, listing: &CleanListing, out: &mut dyn Write) ->
             tally.matches, tally.chapters
         )?;
     }
+    writeln!(out, "Hidden words left as they are: {}", preview.same)?;
     if let CleanListing::Samples(count) = *listing
         && count > 0
         && !found.is_empty()

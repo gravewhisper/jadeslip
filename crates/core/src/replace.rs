@@ -151,6 +151,7 @@ pub struct AppliedReplace {
     pub report: CommitReport,
     pub changes: u64,
     pub titles: u64,
+    pub words: u64,
     pub chapters: u32,
 }
 
@@ -323,6 +324,7 @@ impl Book {
                 report: CommitReport::nothing_to_do(),
                 changes: 0,
                 titles: 0,
+                words: 0,
                 chapters: 0,
             });
         }
@@ -370,16 +372,18 @@ impl Book {
                 report: CommitReport::nothing_to_do(),
                 changes: 0,
                 titles: 0,
+                words: 0,
                 chapters: 0,
             });
         }
         let mut report = outcome?;
-        let (changed, titles, chapters, warnings) = line.totals();
+        let (changed, titles, words, chapters, warnings) = line.totals();
         report.warnings.extend(warnings);
         Ok(AppliedReplace {
             report,
             changes: changed,
             titles,
+            words,
             chapters,
         })
     }
@@ -395,7 +399,8 @@ impl ReplacePreview {
             {
                 self.titles.insert(chapter, (ordinal as u32, title.clone()));
             }
-            if let Some(rule) = hit.rule
+            if !hit.same
+                && let Some(rule) = hit.rule
                 && let Some(tally) = self.rules.iter_mut().find(|tally| tally.rule == rule)
             {
                 tally.matches += 1;
@@ -619,11 +624,12 @@ impl ApplyPlan {
         let chapter = clean::Chapter::of(model, limits).map_err(|_| changed_since_preview())?;
         let all: Vec<CleanRule> = RULES.iter().map(|spec| spec.rule).collect();
         let mut found = clean::find(&chapter, &all);
+        let mut words = clean::hidden_words(&chapter);
         let mut chosen = Vec::new();
         for (ordinal, hit) in job.hits.iter().enumerate() {
             let hit_out = excluded.is_some_and(|out| out.contains(&(ordinal as u32)));
             let rule_out = hit.rule.is_some_and(|rule| self.rules_out.contains(&rule));
-            if hit_out || rule_out {
+            if hit.same || hit_out || rule_out {
                 continue;
             }
             let change = if hit.rule == Some(CleanRule::Titles) {
@@ -636,10 +642,16 @@ impl ApplyPlan {
                                 && hit.replaced.as_ref() == Some(&fix.title)
                                 && wanted == Some(&fix.title)
                         }
-                        clean::Change::Remove { .. } | clean::Change::Trim { .. } => false,
+                        _ => false,
                     })
                     .ok_or_else(changed_since_preview)?;
                 found.swap_remove(at)
+            } else if hit.rule == Some(CleanRule::Words) {
+                let at = words
+                    .iter()
+                    .position(|hidden| hidden.range == hit.range && hidden.word == hit.replaced)
+                    .ok_or_else(changed_since_preview)?;
+                clean::Change::Reveal(words.swap_remove(at))
             } else if let Some(at) = found.iter().position(
                 |change| matches!(change, clean::Change::Trim { range, .. } if *range == hit.range),
             ) {
@@ -660,10 +672,8 @@ impl ApplyPlan {
         if chosen.is_empty() {
             return Ok(Built::Unchanged);
         }
-        let titles = chosen
-            .iter()
-            .filter(|change| matches!(change, clean::Change::Retitle(_)))
-            .count() as u32;
+        let count = |rule| chosen.iter().filter(|change| change.rule() == rule).count() as u32;
+        let (titles, words) = (count(CleanRule::Titles), count(CleanRule::Words));
         let (bytes, warnings) = clean::rewrite(model, &chapter, &chosen, limits)
             .map_err(|()| unsafe_change(job.chapter))?;
         let name = self.reader.entry_of(job.chapter)?.name.clone();
@@ -672,6 +682,7 @@ impl ApplyPlan {
             entry: NewEntry::deflate(name, &bytes),
             changes: chosen.len() as u32 - titles,
             titles,
+            words,
             warnings,
         })
     }
@@ -689,6 +700,7 @@ impl ApplyPlan {
             entry: NewEntry::deflate(name, bytes),
             changes,
             titles: 0,
+            words: 0,
             warnings,
         })
     }
@@ -737,6 +749,7 @@ enum Built {
         size: usize,
         changes: u32,
         titles: u32,
+        words: u32,
         warnings: Vec<String>,
     },
 }
@@ -752,6 +765,7 @@ struct Line {
     failed: Option<Error>,
     changes: u64,
     titles: u64,
+    words: u64,
     chapters: u32,
     warnings: Vec<String>,
 }
@@ -922,10 +936,16 @@ impl Pipeline {
         }
     }
 
-    fn totals(&self) -> (u64, u64, u32, Vec<String>) {
+    fn totals(&self) -> (u64, u64, u64, u32, Vec<String>) {
         let mut line = self.lock();
         let warnings = std::mem::take(&mut line.warnings);
-        (line.changes, line.titles, line.chapters, warnings)
+        (
+            line.changes,
+            line.titles,
+            line.words,
+            line.chapters,
+            warnings,
+        )
     }
 }
 
@@ -1016,12 +1036,14 @@ impl Changes for ApplyChanges<'_> {
                 entry,
                 changes,
                 titles,
+                words,
                 warnings,
                 ..
             } => {
                 let mut line = self.line.lock();
                 line.changes += u64::from(changes);
                 line.titles += u64::from(titles);
+                line.words += u64::from(words);
                 line.chapters += 1;
                 for warning in warnings {
                     if !line.warnings.contains(&warning) {

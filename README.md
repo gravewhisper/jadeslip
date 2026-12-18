@@ -111,7 +111,7 @@ Jadeslip is not a replacement for Calibre. Calibre converts between formats, sen
 | 🔎 **Whole-book search** | Plain or regex (with lookaround), across the whole book or only before or after the chapter you are on, so a lookup never spoils what comes next. Results stream in as it searches, click a result to jump to the exact match. |
 | 🔁 **Book-wide replace** | Preview every change, then apply it across all chapters as one save. **Fix everywhere** offers to fix the other copies of a word you just corrected. |
 | 🔤 **Spell check** | English built in, any Hunspell dictionary can be added. Suggestions and "add to dictionary" on right-click. |
-| 🧹 **Clean up book** | One save removes web-novel junk: watermark lines, translator notes and support requests, and repeated chapter titles. It also fixes chapter titles to their number and name. Counts per rule first, and every match can be reviewed. |
+| 🧹 **Clean up book** | One save removes web-novel junk: watermark lines, translator notes and support requests, and repeated chapter titles. It also fixes chapter titles to their number and name, and gives starred-out and dotted-out words their letters back. Counts per rule first, and every match can be reviewed. |
 | 🗂️ **Chapters** | Add, rename, reorder and delete chapters. The contents, spine and navigation stay consistent, so the book stays a valid EPUB. |
 | 🕰️ **History and backups** | A backup from before your first edit, automatic history on every save, named snapshots, word-by-word compare, and crash-recovery drafts. |
 | 🔖 **Bookmarks and notes** | Stored in Jadeslip's data folder, never inside the book. They find their place again after edits. |
