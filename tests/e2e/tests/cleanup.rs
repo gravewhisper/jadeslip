@@ -487,7 +487,8 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
             "Watermark lines",
             "Translator notes and support requests",
             "Repeated chapter titles",
-            "Fix chapter titles"
+            "Fix chapter titles",
+            "Hidden words"
         ])
     );
     let planted = truth["clean"]["planted"].as_array().unwrap();
@@ -497,7 +498,7 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
         .chain(fixes)
         .map(|line| line["chapter"].as_u64().unwrap())
         .collect();
-    assert_eq!(ready["checked"], json!([true, false, true, true]), "translator notes start unchecked");
+    assert_eq!(ready["checked"], json!([true, false, true, true, true]), "translator notes start unchecked");
     assert_eq!(ready["showLabel"], "Review changes");
     assert_eq!(ready["directApply"], false, "the dialog cannot change the book without a review");
     let without_notes: Vec<&Value> = planted.iter().filter(|line| line["rule"] != "notes").collect();
@@ -508,7 +509,7 @@ fn counts_match_the_truth_and_one_save_removes_the_rest_and_undo_brings_it_all_b
     click_at(&mut app, &notes);
     let everything = status_for(&planted.iter().collect::<Vec<_>>(), fixes);
     let with_notes = wait_for(&mut app, "the notes to count", |now| now["status"] == everything.as_str());
-    assert_eq!(with_notes["checked"], json!([true, true, true, true]));
+    assert_eq!(with_notes["checked"], json!([true, true, true, true, true]));
 
     click_id(&mut app, "cleanup-show");
     let review = wait_for(&mut app, "the clean-up preview", |now| {
@@ -828,7 +829,7 @@ fn stop_during_counting_leaves_the_book_unchanged() {
     let counting = wait_for(&mut app, "the count to start", |now| {
         now["dialog"] == true && now["stopShown"] == true
     });
-    assert_eq!(counting["counts"], json!(["Counting…", "Counting…", "Counting…", "Counting…"]));
+    assert_eq!(counting["counts"], json!(vec!["Counting…"; RULES.len()]));
     assert_eq!(counting["showEnabled"], false);
     assert_eq!(counting["menu"], false);
 
