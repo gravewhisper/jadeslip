@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::Path;
 
-const COMMANDS: [&str; 3] = ["info", "extract", "clean-report"];
+const COMMANDS: [&str; 4] = ["info", "extract", "clean-report", "names-report"];
 
 pub fn wants_cli(args: &[OsString]) -> bool {
     match args {

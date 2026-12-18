@@ -1329,6 +1329,53 @@ fn a_hidden_word_the_reader_fixed_changes_through_the_book() {
     assert_eq!(chapter_text(&book, 2), before[2].replace("B**T", "BOOT"));
 }
 
+#[test]
+fn names_join_in_one_save_that_history_undoes() {
+    let (_place, book) = Place::tiny(
+        "join-names",
+        &[
+            "<h1>Jun Mo Xie</h1><p>Jun <i>Mo</i> Xie &amp; Mo Xie. The Jun Clan.</p>",
+            "<p>Jun Mo Xie, Jun Mo Xie. The Jun Clan.</p>",
+            "<p>Jun Mo Xie. Zhang Mo Xie.</p>",
+        ],
+    );
+    let before: Vec<String> = (0..3).map(|ix| chapter_text(&book, ix)).collect();
+    let mut steps = Vec::new();
+    let found = book
+        .split_names(
+            &SearchOptions::default(),
+            &CancelToken::default(),
+            &mut |done, total| steps.push((done, total)),
+        )
+        .unwrap();
+    assert_eq!(steps, [(1, 3), (2, 3), (3, 3)]);
+    assert_eq!((found.names.len(), found.unreadable), (1, 0));
+    let name = &found.names[0];
+    assert!(name.tier.starts_ticked());
+    let request = ReplaceRequest::names(name.swaps(&name.spellings[0]));
+    let shown = preview(&book, &request);
+    assert_eq!((shown.changes, shown.chapters), (6, 3));
+    let applied = apply(&book, &shown, &[]);
+    assert_eq!((applied.changes, applied.chapters), (6, 3));
+    assert_eq!(
+        chapter_text(&book, 0),
+        before[0]
+            .replace("Jun Mo Xie", "Jun Moxie")
+            .replace("Jun <i>Mo</i> Xie", "Jun Moxie<i></i>")
+            .replace("Mo Xie.", "Moxie.")
+    );
+    assert_eq!(
+        chapter_text(&book, 2),
+        before[2].replace("Jun Mo Xie", "Jun Moxie")
+    );
+    let stopped = CancelToken::default();
+    stopped.cancel();
+    assert!(matches!(
+        book.split_names(&SearchOptions::default(), &stopped, &mut |_, _| {}),
+        Err(Error::Cancelled)
+    ));
+}
+
 const GLUED: &str = "𝐐𝑢𝒾𝗹𝓁𝚗𝚘𝘷𝑒𝗅.𝒸𝔬𝗆";
 const GLUED_LEADING: &str = "p <anda>-n0ve1、com ";
 const DISGUISED_LINE: &str = "<p>𝑞𝘶𝑖𝓁𝓁𝒏𝙤vel*𝒄𝗼𝑚</p>";

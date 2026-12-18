@@ -1,5 +1,6 @@
 use crate::clean::{self, CleanRule};
 use crate::commit::FileStamp;
+use crate::names::{NameTier, names_of};
 use crate::replace::preview_on;
 use crate::search::{ByteBudget, CHAPTER_BYTE_BUDGET, SearchEvent, SearchOptions, SearchScope};
 use crate::{
@@ -12,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-const USAGE: &str = "Usage: jadeslip info <book.epub>\n       jadeslip extract <book.epub> <index>\n       jadeslip clean-report <book.epub> [--samples <count>] [--all] [--titles]\n";
+const USAGE: &str = "Usage: jadeslip info <book.epub>\n       jadeslip extract <book.epub> <index>\n       jadeslip clean-report <book.epub> [--samples <count>] [--all] [--titles]\n       jadeslip names-report <book.epub> [--all]\n";
 const DEFAULT_SAMPLES: usize = 10;
 const TITLE_SAMPLES: usize = 15;
 
@@ -185,6 +186,79 @@ pub fn clean_report(path: &Path, listing: &CleanListing, out: &mut dyn Write) ->
     Ok(())
 }
 
+pub fn names_report(path: &Path, all: bool, out: &mut dyn Write) -> Result<(), Error> {
+    let file = File::open(path)?;
+    let stamp = FileStamp::of(&file.metadata()?);
+    let reader = Arc::new(Reader::open(file, DEFAULT_LIMITS)?);
+    let budget = ByteBudget::new(CHAPTER_BYTE_BUDGET);
+    let (options, cancel) = (SearchOptions::default(), CancelToken::default());
+    let started = Instant::now();
+    let found = names_of(&reader, &budget, &options, &cancel, &mut |_, _| {})?;
+    let elapsed = started.elapsed();
+    let swaps = found
+        .names
+        .iter()
+        .filter(|name| name.tier.starts_ticked())
+        .flat_map(|name| name.swaps(&name.spellings[0]))
+        .collect();
+    let mut hits = Vec::new();
+    let preview = preview_on(
+        (stamp, reader, budget),
+        &ReplaceRequest::names(swaps),
+        SearchScope::Whole,
+        u32::MAX,
+        &options,
+        &cancel,
+        &mut |event| {
+            if let SearchEvent::Hits {
+                chapter,
+                hits: more,
+                ..
+            } = event
+            {
+                hits.extend(more.into_iter().map(|hit| (chapter, hit)));
+            }
+        },
+    )?;
+    let mut out = BufWriter::new(out);
+    if all {
+        for name in &found.names {
+            writeln!(out, "{}", serde_json::to_string(name).unwrap_or_default())?;
+        }
+        for (chapter, hit) in &hits {
+            writeln!(
+                out,
+                "{}\t{}\t{} -> {}\t{}",
+                chapter.0,
+                hit.before.replace(['\t', '\n'], " "),
+                hit.matched,
+                hit.replaced.as_deref().unwrap_or_default(),
+                hit.after.replace(['\t', '\n'], " ")
+            )?;
+        }
+        out.flush()?;
+        return Ok(());
+    }
+    writeln!(out, "Read: {} words in {} ms", found.words, elapsed.as_millis())?;
+    let count = |tier| found.names.iter().filter(|name| name.tier == tier).count();
+    writeln!(
+        out,
+        "Split names: {} sure, {} likely, {} pattern only, {} need a look, {} left alone",
+        count(NameTier::Sure),
+        count(NameTier::Likely),
+        count(NameTier::Pattern),
+        count(NameTier::Look),
+        count(NameTier::Left)
+    )?;
+    writeln!(
+        out,
+        "Changes from the sure and likely names: {} in {} chapters",
+        preview.changes, preview.chapters
+    )?;
+    out.flush()?;
+    Ok(())
+}
+
 fn spread(len: usize, wanted: usize) -> Vec<usize> {
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut picked: Vec<usize> = Vec::new();
@@ -337,6 +411,12 @@ pub fn run(
             Some(listing) => exit_code(clean_report(Path::new(path), &listing, out), err),
             None => usage(err),
         },
+        [command, path] if command == "names-report" => {
+            exit_code(names_report(Path::new(path), false, out), err)
+        }
+        [command, path, flag] if command == "names-report" && flag == "--all" => {
+            exit_code(names_report(Path::new(path), true, out), err)
+        }
         _ => usage(err),
     }
 }

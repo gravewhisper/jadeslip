@@ -23,7 +23,9 @@ mod landing;
 mod library;
 mod manage;
 mod markup;
+mod names;
 mod package;
+pub mod pinyin;
 mod prefs;
 mod replace;
 mod sanitize;
@@ -68,6 +70,9 @@ pub use library::{
 pub use manage::{
     BookDetails, ChapterOp, CoverChange, Creator, CurrentDetails, DeletedChapter, Managed,
     NewBookMeta, check_new_book,
+};
+pub use names::{
+    AloneName, FirstUse, NameReason, NameSpelling, NameSwap, NameTier, SplitName, SplitNames,
 };
 pub use package::{Toc, TocEntry, TocSource};
 pub use prefs::{Keep, Prefs, ReadingPace, Store, Theme};

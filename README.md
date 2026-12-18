@@ -158,6 +158,7 @@ On Windows, removing a book from the shelf keeps its files in the data folder fo
 jadeslip info book.epub          # title, author, chapter list
 jadeslip extract book.epub 3     # print the source of spine item 3
 jadeslip clean-report book.epub  # what each clean-up rule finds
+jadeslip names-report book.epub  # which split Chinese names could be joined
 ```
 
 ## How it works

@@ -5,6 +5,7 @@ use crate::commit::{CommitReport, FileStamp};
 use crate::edit::finish_bytes;
 use crate::manage::{check_plan, encode_text};
 use crate::markup::{Event, scan};
+use crate::names::NameSwap;
 use crate::search::{
     ByteBudget, Case, Hit, MAX_QUERY_BYTES, MODEL_BYTES_PER_SOURCE_BYTE, POLL, Query, ReplaceScan,
     RunPlan, SearchEnd, SearchEvent, SearchOptions, SearchScope, run_search, snippet_matched,
@@ -60,6 +61,10 @@ impl ReplaceRequest {
         ReplaceRequest::new(query, word)
     }
 
+    pub fn names(swaps: Vec<NameSwap>) -> ReplaceRequest {
+        ReplaceRequest::new(Query::Names { swaps }, String::new())
+    }
+
     fn replacer(&self) -> Replacer {
         match &self.query {
             Query::Literal { .. } => Replacer::Literal {
@@ -68,7 +73,7 @@ impl ReplaceRequest {
             },
             Query::Regex { .. } => Replacer::Template(self.replacement.clone()),
             Query::Clean { .. } => Replacer::Remove,
-            Query::HiddenWord { .. } => Replacer::Found,
+            Query::HiddenWord { .. } | Query::Names { .. } => Replacer::Found,
         }
     }
 
@@ -165,7 +170,7 @@ pub struct AppliedReplace {
     pub chapters: u32,
 }
 
-fn unique_chapters(reader: &Reader<File>, scope: SearchScope) -> Vec<ChapterIx> {
+pub(crate) fn unique_chapters(reader: &Reader<File>, scope: SearchScope) -> Vec<ChapterIx> {
     let mut seen = HashSet::new();
     scope
         .rows(reader)

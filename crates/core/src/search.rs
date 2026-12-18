@@ -1,11 +1,12 @@
 use crate::book::ChapterRow;
 use crate::clean::{Change, Chapter, CleanRule, find, hidden_as};
+use crate::names::{self, NameSwap};
 use crate::replace::Replacer;
 use crate::worker::{self, InProcessEngine};
 use crate::zip::ReadAt;
 use crate::{ChapterIx, ChapterRev, Error, Reader, VisRange, VisibleText};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -78,6 +79,9 @@ pub enum Query {
     HiddenWord {
         hidden: String,
         word: String,
+    },
+    Names {
+        swaps: Vec<NameSwap>,
     },
 }
 
@@ -397,7 +401,7 @@ impl Drop for Stop {
     }
 }
 
-fn snippet_before(text: &str, end: usize) -> &str {
+pub(crate) fn snippet_before(text: &str, end: usize) -> &str {
     let start = text[..end]
         .char_indices()
         .rev()
@@ -406,7 +410,7 @@ fn snippet_before(text: &str, end: usize) -> &str {
     &text[start..end]
 }
 
-fn snippet_after(text: &str, start: usize) -> &str {
+pub(crate) fn snippet_after(text: &str, start: usize) -> &str {
     let rest = &text[start..];
     let end = rest
         .char_indices()
@@ -812,6 +816,14 @@ pub(crate) fn run_search(
         Query::HiddenWord { hidden, word } => {
             let (hidden, word) = (hidden.clone(), word.clone());
             start_swaps(&run, move |text| hidden_as(text, &hidden, &word));
+        }
+        Query::Names { swaps } if swaps.is_empty() => return SearchEnd::Done,
+        Query::Names { swaps } => {
+            let swaps: HashMap<String, String> = swaps
+                .iter()
+                .map(|swap| (swap.from.clone(), swap.to.clone()))
+                .collect();
+            start_swaps(&run, move |text| names::swaps_in(text, &swaps));
         }
     }
     let mut emitter = Emitter {
