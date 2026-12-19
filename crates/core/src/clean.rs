@@ -706,7 +706,12 @@ fn retitle(chapter: &Chapter, rules: &[Option<CleanRule>]) -> Option<Retitle> {
     } else {
         (parsed.name, None)
     };
-    let title = format!("{} {}", parsed.number, title_case(&name));
+    let colon = if text.starts_with(&format!("{}: ", parsed.number)) {
+        ":"
+    } else {
+        ""
+    };
+    let title = format!("{}{colon} {}", parsed.number, title_case(&name));
     (title != *text).then_some(Retitle {
         heading,
         pulled,

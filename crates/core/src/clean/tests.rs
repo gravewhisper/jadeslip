@@ -669,6 +669,24 @@ fn a_heading_that_holds_the_name_touches_no_body_line() {
 }
 
 #[test]
+fn a_number_and_colon_title_keeps_its_colon_when_its_name_is_fixed() {
+    for (heading, title) in [
+        ("28: red lantern fruit", "28: Red Lantern Fruit"),
+        ("28: 28 Red Lantern Fruit", "28: Red Lantern Fruit"),
+    ] {
+        assert_eq!(
+            retitled(heading, &format!("<h1>{heading}</h1><p>Story.</p>"), TITLES),
+            vec![Change::Retitle(Retitle {
+                heading: 0,
+                pulled: None,
+                title: title.to_owned(),
+            })],
+            "{heading}"
+        );
+    }
+}
+
+#[test]
 fn titles_without_a_number_a_match_or_a_change_are_left_alone() {
     for body in [
         "<h1>Prologue</h1><p>Prologue: Dawn</p><p>Story.</p>",
@@ -677,6 +695,7 @@ fn titles_without_a_number_a_match_or_a_change_are_left_alone() {
         "<h1>Chapter 28</h1><p>“Chapter 28: Said Aloud”</p><p>Story.</p>",
         "<h1>Chapter 28</h1>",
         "<h1>28 Red Lantern Fruit</h1><p>Story.</p>",
+        "<h1>28: Red Lantern Fruit</h1><p>Story.</p>",
         "<h1>Chapter 12.5: Interlude</h1><p>Story.</p>",
         "<p>Chapter 28: No Heading</p><p>Story.</p>",
     ] {
